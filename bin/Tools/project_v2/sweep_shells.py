@@ -668,7 +668,8 @@ def plot_shell_effects(pairs, kind='fluence', panels=EFFECT_PANELS, outdir=OUTDI
       ax_a.plot(xa, np.where(xa >= flo, a, np.nan),
                 **{k: v for k, v in STY[tag].items() if k != 'label'})
     pp = float(p['env'].psyn)
-    for g in (4./3., 0.5, (3. - pp)/2.):
+    # one-zone slopes: below the lowest break, FC and SC middle segments, above the peak
+    for g in (4./3., 0.5, (3. - pp)/2., 1. - pp/2.):
       ax_a.axhline(g, color='grey', ls=':', lw=.8, zorder=1)
     ax_a.set_xscale('log')
     lr = float(p['log10ratio'])
