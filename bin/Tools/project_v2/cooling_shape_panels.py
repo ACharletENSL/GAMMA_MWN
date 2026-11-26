@@ -57,7 +57,7 @@ legend for the curves alone. The tracks put their names along the FLOOR, in the 
 the gma_e = 1 cut leaves empty; the shapes put theirs along the top, where the curves
 have already fallen away. A&A: no titles and no grid -- the case each panel shows is
 written INSIDE it (top right on the tracks, bottom left on the shapes), on an opaque box.
-Subscripts follow the article: upright c, m, M and italic i (t'_{c,i} is {\rm c},i).
+Subscripts follow the article: upright c, m, M and italic i (t'_{c1,i} is {\rm c1},i; the article writes t'_c1 for Rahaman+2025's t_c1 since 2026-11-26).
 
 THE TRACKS ARE CUT AT gma_e = 1. Below it the ultra-relativistic trajectory is not the
 physical one, and continuing it only asserts where a model that no longer holds would
@@ -129,7 +129,7 @@ TEXT_BOX = dict(boxstyle='square,pad=0.15', fc='w', ec='none')
 # panel (a) names its CLOCK as well: the grey reference tracks in (b) and (c) are also
 # synchrotron only, but on the panel's own decaying t'_c, so 'syn. only' alone would not
 # separate the two
-PANEL_LABS = ("syn. only\n$t'_{\\rm c}=t'_{{\\rm c},\\!i}$",
+PANEL_LABS = ("syn. only\n$t'_{\\rm c1}=t'_{{\\rm c1},\\!i}$",
               'syn. + adiab. (FC)\n$\\gamma_{{\\rm m},\\!i}I_{\\rm dyn}=10^{2}$',
               'syn. + adiab. (SC)\n$\\gamma_{{\\rm m},\\!i}I_{\\rm dyn}=10^{-2}$')
 # the control parameter is gma_m,i I_dyn = 1/C (author 2026-10-23): C, the ratio the runs
@@ -280,12 +280,12 @@ def _vline(ax, v, lab=None, ls='-', lw=.8, color=INK, ha='center', ymax=1.):
 
 # --- (1) the edge tracks ----------------------------------------------------------------
 LAB_GM, LAB_GMM = '$\\gamma_\\mathrm{m}$', '$\\gamma_\\mathrm{M}$'
-TCI = "t'_{{\\rm c},\\!i}"          # the article's t'_{\\c,i}: upright c, italic i
+TCI = "t'_{{\\rm c1},\\!i}"         # the article's t'_{\\c1,i}: upright c, italic i
 LAB_GUIDE, LAB_TDYN = f"$(\\Delta t'_i/{TCI})^{{-1}}$", "$t'_{\\rm dyn}$"
 # the knees are named for the PHYSICAL time, not for tt: the abscissa is t'/t'_c,i, and
 # outside panel (a) that is not tt at all -- tt lags it once the field decays
 LAB_TMM, LAB_TM = "$t'_\\mathrm{M}$", "$t'_\\mathrm{m}$"
-LAB_TC1 = "$t'_{\\rm c,1}$"      # time to cool down to gamma_e = 1 (VFC from there)
+LAB_TC1 = f"${TCI}$"               # t'_c1,i: time to cool down to gamma_e = 1 (VFC from there)
 LAB_SYN = 'syn. only'       # the same population with the expansion switched off
 LAB_GC = '$I_{\\rm dyn}^{-1}$'   # 1/I(2t'_i), where the line is drawn (article 2026-10-23)
 SYN_REF = '0.62'            # lighter than the tracks, and solid/dashed rather than the
@@ -454,8 +454,8 @@ def plot_cooling_tracks(p=P_SYN, gm0=GM0, gM0=GMA_M0, a_rho=A_RHO, q=Q_C,
     tag = _panel_tag(ax, plab, (.97, .86 if kind == 'syn' else .97), 'right', 'top',
                      box=kind != 'syn')      # (a): no line crosses it
     if kind == 'syn':
-      # t'_c,1 = t'_c,i: the time to cool down to gamma_e = 1, where VFC starts (meeting
-      # 2026-11-10); on this abscissa it is x = 1, the FC/VFC boundary. Its name is centred
+      # t'_c1,i (article notation since 2026-11-26, was t'_c,1): the time to cool down to
+      # gamma_e = 1, where VFC starts (meeting 2026-11-10); on this abscissa it is x = 1, the FC/VFC boundary. Its name is centred
       # on the line, and the line stops below the panel tag (and the VFC band name above
       # it), so that it crosses no text.
       ax.set_xlim(x[0], x[-1]); ax.set_ylim(*GMA_LIM)
