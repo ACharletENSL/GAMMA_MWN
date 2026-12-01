@@ -90,7 +90,8 @@ def series(run):
 
 def maps(run, figdir, nshow=4):
     fs = dumps(run)
-    pick = [fs[k] for k in np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))[1:]]
+    idx = np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))
+    pick = [fs[k] for k in (idx[1:] if len(idx) > 1 else idx)]
     fig, ax = plt.subplots(2, len(pick), figsize=(3.4*len(pick), 6), squeeze=False)
     for k, f in enumerate(pick):
         d = load(f); t = d.t.iloc[0]
