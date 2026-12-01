@@ -8,6 +8,16 @@
 #include "../../environment.h"
 #include "../../grid.h"
 #include "../../cell.h"
+#include "../../simu.h"
+
+// 2D validation (paper Sect. 3.2, Table 2). Resolution from the environment:
+// GAMMA_N (default 100) cells per side. NOTE the perturbation test below reads
+// fabs(y < 0.3), i.e. the wave is cut at y = 0.3 -- kept verbatim from upstream
+// (this is the paper set-up as shipped). It also rotates with x_eff = x cos - y sin but
+// sets the velocity along (cos, sin), i.e. along the strip at angle = pi/4, so this is
+// not a simple wave. Kept verbatim as a baseline-vs-fixed regression problem;
+// isen2D_planar.cpp is the corrected variant the L1-vs-exact convergence is measured on.
+static int envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
 
 
 static double xmin = -0.35;
@@ -15,8 +25,8 @@ static double xmax = 1.;
 static double ymin = -0.35;
 static double ymax = 1.;
 
-static double Nx = 100;
-static double Ny = 100;
+static double Nx = envInt("GAMMA_N", 100);
+static double Ny = envInt("GAMMA_N", 100);
 static double rho_ref = 1.;
 static double v_ref   = 0.;
 static double p_ref   = 1.e2;
@@ -118,7 +128,10 @@ int Grid::initialValues(){
 }
 
 
-void Grid::userKinematics(){
+void Grid::userKinematics(int it, double t){
+
+  UNUSED(it);
+  UNUSED(t);
 
   // double vin = 0.5;
   // double vout = 0.5;
@@ -189,8 +202,7 @@ void FluidState::cons2prim_user(double *rho, double *p, double *uu){
 
 void Simu::dataDump(){
 
-  // if (it%1 == 0){ grid.printCols(it, t); }
-  if (it%100 == 0){ grid.printCols(it, t); }
+  // only the initial (Simu::run) and final (evalEnd) states are written
 
 }
 

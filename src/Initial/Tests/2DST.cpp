@@ -9,12 +9,17 @@
 #include "../../grid.h"
 #include "../../simu.h"
 
+// 2D relativistic Riemann problem (paper Sect. 3.3, Fig. 8; Mignone & Bodo 2006).
+// Resolution from the environment: GAMMA_N (default 300) cells per side.
+static int envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
+static int Nres = envInt("GAMMA_N", 300);
+
 void loadParams(s_par *par){
 
   par->tini      = 0.;
-  par->ncell[x_] = 300;
-  par->ncell[y_] = 300;
-  par->nmax      = 600;    // max number of cells in MV direction
+  par->ncell[x_] = Nres;
+  par->ncell[y_] = Nres;
+  par->nmax      = 2*Nres;    // max number of cells in MV direction
   par->ngst      = 2;
 
 }
@@ -193,8 +198,7 @@ void FluidState::cons2prim_user(double *rho, double *p, double *uu){
 
 void Simu::dataDump(){
 
-  // if (it%1 == 0){ grid.printCols(it, t); }
-  if (it%100 == 0){ grid.printCols(it, t); }
+  // only the initial (Simu::run) and final (evalEnd) states are written
 
 }
 

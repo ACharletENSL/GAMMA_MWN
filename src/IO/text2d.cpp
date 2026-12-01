@@ -253,7 +253,7 @@ void Grid::printCols(int it, double t){
             Cdump[j][i].S.prim[GMD],
             Cdump[j][i].S.prim[PSN]);
         #else
-          fprintf(fout, "%1.15le %d %d %d %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %le %le %le %le %le %le %le %le %le %le\n", 
+          fprintf(fout, "%1.15le %d %d %d %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %1.15le %le\n", 
             t,
             nactd,
             j-ngst,
