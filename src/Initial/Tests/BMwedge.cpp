@@ -294,7 +294,11 @@ int Grid::checkCellForRegrid(int j, int i){
   double rmin = Ctot[jtrk][iLbnd[jtrk]+1].G.x[r_];
   double rmax = Ctot[jtrk][iRbnd[jtrk]-1].G.x[r_];
   double delta_r = rmax - rmin;
-  double target_dr = delta_r / nact[jtrk];
+  // / Nr, not / nact (BM.cpp): with CIRC_REGRID_ disabled a merge is not paid back by a
+  // split, so dividing by the live count is a feedback loop -- every unshocked cell starts at
+  // the mean size, below merge_DR = 1.2 x target, each merge lowers nact and raises the
+  // target, and the track collapsed to 2 cells by it ~4300 (t stuck at 9.485e5 s).
+  double target_dr = delta_r / Nr;
 
   double split_DR   = 5.;                   // set upper bound as ratio of target_AR
   double merge_DR   = 0.3;                  // set upper bound as ratio of target_AR
