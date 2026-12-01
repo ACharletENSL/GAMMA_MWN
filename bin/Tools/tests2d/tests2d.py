@@ -238,7 +238,7 @@ def cmd_bm(figdir, run, ref=None):
     late = s.t > s.t.iloc[0]*1.5
     print(f'  mean dlnG/dlnt (t > 1.5 t0): {np.mean(sl[late]):.3f}  (BM: -1.5)')
     fig, ax = plt.subplots(1, 3, figsize=(12, 3.4))
-    ax[0].loglog(s.t, s.G0, label='track 0'); ax[0].loglog(s.t, G_an, 'k--', lw=0.8, label=r'BM $\Gamma_{sh}/\sqrt2$')
+    ax[0].loglog(s.t, s.G0, label='track 0'); ax[0].loglog(s.t, G_an, 'k--', lw=0.8, label=r'BM $\Gamma_{sh}/\sqrt{2}$')
     ax[1].semilogx(s.t, s['(R0-R_an)/width'], label='track 0')
     if ref is not None:
         r = bm_series(ref)
