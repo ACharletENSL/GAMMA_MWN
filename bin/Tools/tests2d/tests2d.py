@@ -236,7 +236,8 @@ def cmd_bm(figdir, run, ref=None):
           f'; cells on track 0: {s.n0.min()}..{s.n0.max()}')
     bm_profile_fig(figdir, run)
     late = s.t > s.t.iloc[0]*1.5
-    print(f'  mean dlnG/dlnt (t > 1.5 t0): {np.mean(sl[late]):.3f}  (BM: -1.5)')
+    fit = np.polyfit(np.log(s.t[late]), np.log(s.G0[late]), 1)[0] if late.sum() > 2 else np.nan
+    print(f'  fitted dlnG/dlnt (t > 1.5 t0): {fit:.3f}  (BM: -1.5; peak Gamma is a single-cell max, so its pointwise derivative is noise)')
     fig, ax = plt.subplots(1, 3, figsize=(12, 3.4))
     ax[0].loglog(s.t, s.G0, label='track 0'); ax[0].loglog(s.t, G_an, 'k--', lw=0.8, label=r'BM $\Gamma_{sh}/\sqrt{2}$')
     ax[1].semilogx(s.t, s['(R0-R_an)/width'], label='track 0')
