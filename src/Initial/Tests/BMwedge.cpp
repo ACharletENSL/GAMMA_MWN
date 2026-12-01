@@ -286,7 +286,11 @@ int Grid::checkCellForRegrid(int j, int i){
 
   // printf("%le\n", ar);
 
-  int jtrk = jLbnd+1;
+  // target from the cell's OWN track. BM.cpp reads the reference track jLbnd+1 here, but
+  // Grid::regrid splits/merges tracks in parallel (omp over j), so other threads read that
+  // track mid-regrid: the cell count then depends on thread timing (1 vs 8 threads gave
+  // 3647 vs 3614 cells after 2000 its). Identical criterion while the tracks agree.
+  int jtrk = j;
   double rmin = Ctot[jtrk][iLbnd[jtrk]+1].G.x[r_];
   double rmax = Ctot[jtrk][iRbnd[jtrk]-1].G.x[r_];
   double delta_r = rmax - rmin;
