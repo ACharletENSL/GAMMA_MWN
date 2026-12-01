@@ -19,12 +19,16 @@
   at beta0 in wind tracks would sweep through static cells at ~c, and update_dt has no
   limit on a cell collapsing under its own moving face.
 
-  Regrid targets are scale-free (checkCellForRegrid): ejecta (tracer > 0.5) dr0 = Delta0/Nsh;
-  shocked wind r/N_fs; unshocked wind f_w r within f_zone r of the track's outer edge (where
-  the shell is) and f_wc r further behind (wind tracks only carry static wind there).
+  Regrid (checkCellForRegrid): ejecta (tracer > 0.5) keep Lagrangian cells of the initial size
+  dr0 = Delta0/Nsh (split > 3 dr0, merge < 0.15 dr0). The wind -- unshocked, shocked by the FS,
+  and lateral -- uses the GAMMA paper's score (Ayache+2022 Sect. 5.2), validated here on the
+  BM wedge (Tests/BMwedge.cpp: Gamma(chi) within 1-4% of BM): S = dr/(r_out dth_reg) Gamma^1.5
+  in [0.1, 3], x upfac (10) in the upn (10) cells ahead of the forward shock. The upstream
+  cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
 
-  Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_NMAX, GAMMA_NFS,
-  GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing in log10 t).
+  Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
+  GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
+  in log10 t).
 */
 
 #include "../../environment.h"
@@ -55,13 +59,16 @@ static double th_max  = 0.2;            // rad, theta extent of the box
 static int    Nsh     = envInt("GAMMA_NSH", 300);
 static int    Nahead  = envInt("GAMMA_NAHEAD", 20);
 static int    Nth     = envInt("GAMMA_NTH", 200);
-static int    Nmax    = envInt("GAMMA_NMAX", 800);
+static int    Nmax    = envInt("GAMMA_NMAX", 1500);
 static double f_ahead = 0.05;           // initial wind buffer ahead of the shell, units of R0
 static double vOut    = 1.05;           // outer-face velocity (c)
-static double f_w     = 2.5e-3;         // unshocked wind near the front: target dr/r
-static double f_wc    = 0.05;           // unshocked wind far behind the front: target dr/r
-static double f_zone  = 0.1;            // "near the front": R_out - r < f_zone r
-static double N_fs    = envDbl("GAMMA_NFS", 1.e6);   // shocked wind: target dr = r/N_fs
+static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);  // radial-resolution scale of the regrid score (paper)
+static double upfac   = envDbl("GAMMA_UPFAC", 10.);  // score factor in the upn cells ahead of the FS
+static int    upn     = envInt("GAMMA_UPN", 10);
+static double f_zone  = 0.1;            // the paper's score applies within f_zone r of the track's outer edge
+static double f_wc    = 0.05;           // deeper, static wind: dr in [0.5, 2] f_wc r
+#include <vector>
+static std::vector<int> iS_track;       // per-track forward-shock index, refreshed at each regrid sweep
 static double t_end   = envDbl("GAMMA_TEND", 5.e4);  // lab s (R ~ 1.5e15 cm ~ 3 R_cross)
 static long   ITMAX   = envInt("GAMMA_ITMAX", 2000000000);
 static double dlogt   = envDbl("GAMMA_DLOGT", 0.02); // dump spacing in log10(t)
@@ -104,8 +111,8 @@ void loadParams(s_par *par){
     double nj = th_j/th_max*Nth;
     printf("TopHatWind: E=%.3e G0=%.1f th_j=%.3f T=%.3f s A*=%.2f R0=%.3e cm\n",
       Eiso, Gam0, th_j, T_eng, A_star, R0);
-    printf("  rho0'=%.4e g/cm3, rho_w(R0)=%.4e, dr0=%.3e cm, Nsh=%d Nahead=%d Nth=%d Nmax=%d N_fs=%.2e\n",
-      rho0, A_w/(R0*R0), dr0*lNorm, Nsh, Nahead, Nth, Nmax, N_fs);
+    printf("  rho0'=%.4e g/cm3, rho_w(R0)=%.4e, dr0=%.3e cm, Nsh=%d Nahead=%d Nth=%d Nmax=%d; regrid dth_reg=%.3e x%.0f in %d cells ahead\n",
+      rho0, A_w/(R0*R0), dr0*lNorm, Nsh, Nahead, Nth, Nmax, dth_reg, upfac, upn);
     printf("  t0=%.4e s, t_end=%.4e s, jet tracks = %.3f (edge %s a track boundary)\n",
       R0/c_, t_end, nj, fabs(nj - round(nj)) < 1e-9 ? "on" : "NOT on");
   }
@@ -141,6 +148,7 @@ int Grid::initialGeometry(){
 int Grid::initialValues(){
 
   if (VI != 1.){ printf("WARNING - TopHatWind expects VI = 1\n"); }
+  iS_track.assign(nde_nax[F1], -1);     // serial here; regrid then writes entry j from track j only
 
   for (int j = 0; j < ncell[F1]; ++j){
     for (int i = 0; i < ncell[MV]; ++i){
@@ -222,26 +230,55 @@ void Grid::userBoundaries(int it, double t){
 
 int Grid::checkCellForRegrid(int j, int i){
 
+  // reads track j only: Grid::regrid runs the tracks in parallel
   Cell *c   = &Ctot[j][i];
-  double r  = c->G.x[r_];
   double dr = c->G.dx[r_];
-  Cell *co  = &Ctot[j][iRbnd[j]-1];
-  double Rout = co->G.x[r_] + co->G.dx[r_]/2.;
 
-  double target, fsplit, fmerge;
-  if (c->S.prim[TR1] > 0.5){            // ejecta (RS-compressed by ~3.9 in the lab)
-    target = dr0;   fsplit = 3.;  fmerge = 0.15;
-  }
-  else if (c->S.lfac() > 1.01){         // shocked wind
-    target = r/N_fs; fsplit = 3.; fmerge = 0.3;
-  }
-  else {                                // unshocked wind
-    target = (Rout - r < f_zone*r) ? f_w*r : f_wc*r;
-    fsplit = 2.;  fmerge = 0.25;
+  // forward shock of track j, once per regrid sweep (the first active cell opens the sweep)
+  if (i == iLbnd[j]+1){
+    int iS = -1;
+    double rout_ = Ctot[j][iRbnd[j]-1].G.x[r_];
+    for (int ii = iRbnd[j]-1; ii > iLbnd[j] and rout_ - Ctot[j][ii].G.x[r_] < f_zone*Ctot[j][ii].G.x[r_]; --ii){
+      double rwi, pwi;
+      windState(Ctot[j][ii].G.x[r_], &rwi, &pwi);
+      if (Ctot[j][ii].S.prim[PPP] > 1.5*pwi){ iS = ii; break; }
+    }
+    iS_track[j] = iS;
   }
 
-  if (dr > fsplit*target) return(split_);
-  if (dr < fmerge*target) return(merge_);
+  // ejecta: Lagrangian cells of the initial size dr0 (the paper's score below would ask for
+  // ~5e4 cells across the coasting shell at R0, where Gamma0^1.5 r dth_reg ~ 2e-5 ls)
+  if (c->S.prim[TR1] > 0.5){
+    if (dr > 3.*dr0)    return(split_);
+    if (dr < 0.15*dr0)  return(merge_);
+    return(skip_);
+  }
+
+  // wind: the GAMMA paper's score (Ayache+2022 Sect. 5.2; validated on the BM wedge, BMwedge.cpp)
+  //   S = dr/(r_out dth_reg) Gamma^1.5,  split S > 3, merge S < 0.1,  S x upfac in the upn
+  //   cells ahead of the forward shock (outermost cell hotter than 1.5 x the local wind).
+  // Its scale is r_out, so on wind-only tracks (inner face static at R0) it would keep ~4000
+  // static cells per track; the paper's jet domain is a thin shell. So it applies to shocked
+  // wind and to the zone within f_zone r of the outer edge (jet head, FS, the upstream it is
+  // about to sweep, and the lateral wind next to the head); the deeper static wind gets ~f_wc r.
+  double r    = c->G.x[r_];
+  double rout = Ctot[j][iRbnd[j]-1].G.x[r_];
+  double rw, pw;
+  windState(r, &rw, &pw);
+  bool hot = (c->S.prim[PPP] > 1.5*pw) or (c->S.lfac() > 1.001);
+  if (not hot and rout - r > f_zone*r){
+    if (dr > 2.*f_wc*r)  return(split_);
+    if (dr < 0.5*f_wc*r) return(merge_);
+    return(skip_);
+  }
+
+  int iS = iS_track[j];
+
+  double S = dr/(rout*dth_reg)*pow(c->S.lfac(), 1.5);
+  if (iS >= 0 and i > iS and i - iS <= upn) S *= upfac;
+
+  if (S > 3.)  return(split_);
+  if (S < 0.1) return(merge_);
   return(skip_);
 
 }
@@ -249,7 +286,8 @@ int Grid::checkCellForRegrid(int j, int i){
 
 void Cell::user_regridVal(double *res){
 
-  UNUSED(*res);
+  // only used by CIRC_REGRID_ (disabled)
+  *res = G.dx[r_]/(G.x[r_]*dth_reg)*pow(S.lfac(), 1.5);
 
 }
 
