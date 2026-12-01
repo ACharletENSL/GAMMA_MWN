@@ -24,6 +24,11 @@
   r_out is the cell's OWN track (Grid::regrid runs tracks in parallel; reading another
   track there is a race). Runaway regrid (CIRC_REGRID_ disabled), as in the paper's jet.
 
+  On top of the paper's score (GAMMA_FUP > 0, default 0.5): within GAMMA_UPL (20) shell widths
+  w = R/Gamma_sh^2 ahead of the shock, upstream cells split above f_up w and never merge. With
+  the paper's score alone the far upstream merges to ~5 w and those cells reach the shock
+  (x10 still allows ~10 w): the front smears and peak Gamma swings 104 -> 80 (BM: 100 -> 85).
+
   Boundaries: inner face Lagrangian (contact speed), outer face at 1.05 c (paper Sect. 3.5).
 
   Environment: GAMMA_NTH (32), GAMMA_LFAC0 (100), GAMMA_NDN (1000), GAMMA_NUP (100),
@@ -50,6 +55,8 @@ static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);
 static double t_end   = envDbl("GAMMA_TEND", 8.81e6);
 static long   ITMAX   = envInt("GAMMA_ITMAX", 2000000000);
 static double dpd     = envDbl("GAMMA_DPD", 100.);
+static double f_up    = envDbl("GAMMA_FUP", 0.5);      // upstream dr <= f_up R/G_sh^2 near the shock (0: paper only)
+static double upL     = envDbl("GAMMA_UPL", 20.);      // ... within upL R/G_sh^2 ahead of it
 
 static double split_S = 3.;
 static double merge_S = 0.1;
@@ -116,9 +123,9 @@ void loadParams(s_par *par){
 
   if (worldrank == 0){
     printf("BMwedge: Gamma0=%.1f t0=%.6e s R_sh=%.6e ls width R/G_sh^2=%.3f ls; Ndn=%d (dr=%.3e width) "
-      "Nup=%d Nth=%d nmax=%d; regrid S=dr/(r_out*%.3e)*G^1.5 in [%.2f,%.2f], x%.0f in %d cells ahead; t_end=%.3e\n",
+      "Nup=%d Nth=%d nmax=%d; regrid S=dr/(r_out*%.3e)*G^1.5 in [%.2f,%.2f], x%.0f in %d cells ahead; t_end=%.3e; f_up=%.2f within %.0f widths\n",
       lfac0, tstart, RShock/lNorm, width0/lNorm, Ndn, 50./Ndn, Nup, Nth, par->nmax, dth_reg,
-      merge_S, split_S, upfac, upn, t_end);
+      merge_S, split_S, upfac, upn, t_end, f_up, upL);
   }
 
 }
@@ -237,6 +244,22 @@ int Grid::checkCellForRegrid(int j, int i){
   }
   int dist = i - iS;
   if (dist > 0 and dist <= upn) S *= upfac;
+
+  // upstream resolution tied to the shell width w = R/Gamma_sh^2 = r/(2 Gamma_max^2) (f_up > 0):
+  // the shock sweeps upstream cells at ~c, so their size sets both dt (~CFL dr/c) and how much
+  // the front smears. Within upL shell widths ahead of the shock: split above f_up w, never
+  // merge. w grows as t^4, so the cost stays bounded (~ 2 Gamma_sh0^2/(3 CFL f_up) its).
+  if (f_up > 0. and dist > 0){
+    double Gm = 1.;
+    for (int ii = iS; ii >= iS-5 and ii > iLbnd[j]; --ii){ Gm = fmax(Gm, Ctot[j][ii].S.lfac()); }
+    double rS = Ctot[j][iS].G.x[r_] + Ctot[j][iS].G.dx[r_]/2.;
+    double w  = rS/(2.*Gm*Gm);
+    if (c->G.x[r_] - rS < upL*w){
+      if (c->G.dx[r_] > f_up*w) return(split_);
+      if (S > split_S) return(split_);
+      return(skip_);
+    }
+  }
 
   if (S > split_S) return(split_);
   if (S < merge_S) return(merge_);

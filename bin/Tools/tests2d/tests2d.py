@@ -149,13 +149,13 @@ def bm_lfacsh2(t, P=BM):
 
 
 def bm_track_stats(df):
-    """per track: shock radius (outer edge of the outermost cell with p > 1e3 p_ext) and peak Gamma"""
+    """per track: shock radius (outer edge of the pressure-peak cell: the BM pressure peaks at the
+    shock; the outermost hot cell measured the size of the upstream cell instead) and peak Gamma"""
     out = []
-    pext = df.p[df.x > df.x.max()*0.999999].min()
     for j, d in df.groupby('j'):
         d = d.sort_values('i')
-        sh = d[d.p > 1e3*pext]
-        rsh = (sh.x + sh.dx/2.).max() if len(sh) else np.nan
+        k = d.p.values.argmax()
+        rsh = d.x.values[k] + d.dx.values[k]/2.
         out.append(dict(j=j, nact=len(d), Rsh=rsh, Gmax=d.lfac.max(), th=d.y.iloc[0]))
     return pd.DataFrame(out)
 
