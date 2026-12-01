@@ -386,7 +386,7 @@ void Grid::updateGhosts(int it, double t){
         double xf1I = c0->G.x[F1];
         if (d == 0){
           xf1I -= c0->G.dx[F1]/2.;
-        } else if (d==0){
+        } else if (d == 1){   // was d==0: the right face sat at the cell centre
           xf1I += c0->G.dx[F1]/2.;
         }
         Interface Int;
@@ -951,8 +951,12 @@ void Grid::computeFluxes(){
           Int.measureShock(c0, cn);
         #endif
 
-        c0->update_dt(F1, Int.lL);
-        cn->update_dt(F1, Int.lR);
+        // pass the interface itself: update_dt's F1 branch picks -lL (wave entering c0
+        // through its right face) or lR (entering cn through its left face) from the face
+        // position. The old update_dt(F1, Int.lL) converted the double into Interface(int),
+        // whose lL = lR = 0, so the theta CFL limit was never applied (dt_cand = 1e15).
+        c0->update_dt(F1, Int);
+        cn->update_dt(F1, Int);
         for (int q = 0; q < NUM_Q; ++q){
           c0->flux[1][F1][q] += Int.flux[q];
           cn->flux[0][F1][q] += Int.flux[q];
