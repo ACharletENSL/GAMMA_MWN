@@ -24,16 +24,18 @@
   r_out is the cell's OWN track (Grid::regrid runs tracks in parallel; reading another
   track there is a race). Runaway regrid (CIRC_REGRID_ disabled), as in the paper's jet.
 
-  On top of the paper's score (GAMMA_FUP > 0, default 0.5): within GAMMA_UPL (20) shell widths
-  w = R/Gamma_sh^2 ahead of the shock, upstream cells split above f_up w and never merge. With
-  the paper's score alone the far upstream merges to ~5 w and those cells reach the shock
-  (x10 still allows ~10 w): the front smears and peak Gamma swings 104 -> 80 (BM: 100 -> 85).
+  Optional upstream cap (GAMMA_FUP > 0, default 0 = OFF): within GAMMA_UPL (20) shell widths
+  w = R/Gamma_sh^2 ahead of the shock, upstream cells split above f_up w and never merge.
+  Tested 2026-12-01 on 1 track to t_end: no gain. Paper score alone: dlnG/dlnt = -1.525,
+  shock radius within 0.026 (R/2G_sh^2), Gamma(chi)/BM = 1.01-1.03 for chi = 1.5-100, energy
+  drift 2e-3, ~1.9e4 its; f_up = 0.5 / 0.25 gave the same profile and noisier peak-Gamma
+  slopes (-1.45 / -1.39). The tail (chi > 100) departs from BM by the Lagrangian inner face.
 
   Boundaries: inner face Lagrangian (contact speed), outer face at 1.05 c (paper Sect. 3.5).
 
   Environment: GAMMA_NTH (32), GAMMA_LFAC0 (100), GAMMA_NDN (1000), GAMMA_NUP (100),
   GAMMA_NSUB (64), GAMMA_NMAX (4000), GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_DTHREG (pi/2000),
-  GAMMA_TEND (8.81e6), GAMMA_ITMAX, GAMMA_DPD (dumps per decade of t, 100).
+  GAMMA_TEND (8.81e6), GAMMA_ITMAX, GAMMA_DPD (dumps per decade of t, 100), GAMMA_FUP (0), GAMMA_UPL (20).
 */
 #include "../../environment.h"
 #include "../../grid.h"
@@ -55,7 +57,7 @@ static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);
 static double t_end   = envDbl("GAMMA_TEND", 8.81e6);
 static long   ITMAX   = envInt("GAMMA_ITMAX", 2000000000);
 static double dpd     = envDbl("GAMMA_DPD", 100.);
-static double f_up    = envDbl("GAMMA_FUP", 0.5);      // upstream dr <= f_up R/G_sh^2 near the shock (0: paper only)
+static double f_up    = envDbl("GAMMA_FUP", 0.);       // upstream dr <= f_up R/G_sh^2 near the shock (0: paper only)
 static double upL     = envDbl("GAMMA_UPL", 20.);      // ... within upL R/G_sh^2 ahead of it
 
 static double split_S = 3.;
