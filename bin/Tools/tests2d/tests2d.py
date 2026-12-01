@@ -173,13 +173,40 @@ def track_spread(df):
     return res
 
 
+P_E = BM['n']*BM['mp']*BM['c']**5      # tau [n mp c^2] * volume [ls^3] -> erg
+
+
+def bm_profile_fig(figdir, run, nshow=4):
+    """track-0 Gamma, p and D vs chi at a few dumps, against BM (1976)"""
+    fs = dumps(run)
+    pick = [fs[k] for k in np.unique(np.linspace(0, len(fs)-1, nshow).astype(int))]
+    fig, ax = plt.subplots(1, 3, figsize=(12, 3.4))
+    for f in pick:
+        df = load(f); d = df[df.j == df.j.min()].sort_values('x'); t = d.t.iloc[0]
+        G2 = bm_lfacsh2(t); chi = (1 + 8*G2)*(1 - d.x/t)
+        m = chi > 0.5
+        an = dict(lfac=np.sqrt(np.maximum(0.5*G2/np.maximum(chi, 1), 0) + 1),
+                  p=2/3*G2*np.maximum(chi, 1)**(-17/12), D=2*G2*np.maximum(chi, 1)**(-7/4))
+        sim = dict(lfac=d.lfac, p=d.p, D=d.D)
+        for a, q in zip(ax, ('lfac', 'p', 'D')):
+            l, = a.loglog(chi[m], sim[q][m], '.', ms=3, label=f't={t:.3e}')
+            cc = np.logspace(0, np.log10(chi[m].max()), 200)
+            a.loglog(cc, np.interp(cc, chi[m][::-1], an[q][m][::-1]), '-', c=l.get_color(), lw=0.7)
+    for a, q in zip(ax, (r'$\Gamma$', r'$p$', r'$D$')):
+        a.set_xlabel(r'$\chi$ (BM similarity variable)'); a.set_ylabel(q)
+    ax[0].legend(frameon=False, fontsize=7)
+    fig.tight_layout(); fig.savefig(os.path.join(figdir, 'bm_profile.png'), dpi=150)
+
+
 def bm_series(run):
     rows = []
     for f in dumps(run):
         df = load(f)
         st = bm_track_stats(df)
         sp = track_spread(df)
-        rows.append(dict(t=df.t.iloc[0], Rsh0=st.Rsh.iloc[0], G0=st.Gmax.iloc[0],
+        d0 = df[df.j == df.j.min()]
+        E0 = np.sum(d0.tau*((d0.x+d0.dx/2)**3 - (d0.x-d0.dx/2)**3))*4*np.pi/3*P_E   # isotropic equiv., erg
+        rows.append(dict(t=df.t.iloc[0], Rsh0=st.Rsh.iloc[0], G0=st.Gmax.iloc[0], E0=E0, n0=len(d0),
                          Rsh_spread=(st.Rsh.max()-st.Rsh.min()), G_spread=(st.Gmax.max()-st.Gmax.min())/st.Gmax.mean(),
                          **{f'sp_{k}': v for k, v in sp.items() if k not in ('nact_range',)}))
     return pd.DataFrame(rows)
@@ -205,6 +232,9 @@ def cmd_bm(figdir, run, ref=None):
             print(f'  max over dumps of track spread {q:5s}: {np.nanmax(s.loc[ok, c]):.3e}')
     if 'sp_max|vy|' in s:
         print(f'  max |vy| over all dumps: {np.nanmax(s["sp_max|vy|"]):.3e}')
+    print(f'  energy (track 0): E(t0) = {s.E0.iloc[0]:.4e} erg (BM: {BM["E"]:.1e}); drift max |E/E(t0)-1| = {np.max(np.abs(s.E0/s.E0.iloc[0]-1)):.2e}'
+          f'; cells on track 0: {s.n0.min()}..{s.n0.max()}')
+    bm_profile_fig(figdir, run)
     late = s.t > s.t.iloc[0]*1.5
     print(f'  mean dlnG/dlnt (t > 1.5 t0): {np.mean(sl[late]):.3f}  (BM: -1.5)')
     fig, ax = plt.subplots(1, 3, figsize=(12, 3.4))

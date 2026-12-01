@@ -1,223 +1,194 @@
+/*
+  2D validation: Blandford-McKee blast wave (E = 1e53 erg, n = 1 cm^-3, k = 0) in a spherical
+  (r, theta) wedge that INCLUDES the axis, theta in [0, pi/32]. A spherically symmetric flow
+  must stay identical in every track (well-balancing of the p cot(theta) source against the
+  theta flux of pressure), match the single-track run GAMMA_NTH=1 and follow BM:
+  Gamma behind the shock ~ t^-3/2.
+
+  Set-up follows the GAMMA paper (Ayache+2022) Sect. 3.4 and upstream Tests/BM1D.cpp:
+  Gamma0 = 100 behind the shock (t0 ~ 4.36e6 s), end at 8.81e6 s.
+
+  Initial state: RESOLVED and CONSERVATIVE. Downstream [R_sh - 50 R/G_sh^2, R_sh] in NDN uniform
+  cells (default 1000: dr = 0.05 R/G_sh^2, chi = 1 -> 1.4 across the first cell), upstream
+  [R_sh, R_sh + 50 R/G_sh^2] in NUP cells; the shock sits on a cell face. Each downstream cell
+  gets the volume average of the CONSERVED variables (D, S, tau) over NSUB sub-bins, inverted to
+  primitives -- the old file averaged rho, beta and p separately, which at Gamma0 = 1000 and
+  dr = R/2G_sh^2 left the initial state 27.5% short of the BM energy.
+
+  Regrid: the paper's score (Sect. 5.2, used for its BM test, Sect. 3.4)
+      S = dr/(r_out dth_reg) * Gamma^(3/2),   split S > 3, merge S < 0.1,
+  with S x UPFAC (10) in the UPN (10) cells ahead of the shock so the medium the shock is about
+  to sweep is refined. dth_reg = pi/2000 (paper) is a fixed radial-resolution scale, the same
+  for any Nth, so the 1-track and wedge runs share the radial criterion. Fixed target: no
+  feedback through the cell count (the old domain/nact target collapsed every track), and
+  r_out is the cell's OWN track (Grid::regrid runs tracks in parallel; reading another
+  track there is a race). Runaway regrid (CIRC_REGRID_ disabled), as in the paper's jet.
+
+  Boundaries: inner face Lagrangian (contact speed), outer face at 1.05 c (paper Sect. 3.5).
+
+  Environment: GAMMA_NTH (32), GAMMA_LFAC0 (100), GAMMA_NDN (1000), GAMMA_NUP (100),
+  GAMMA_NSUB (64), GAMMA_NMAX (4000), GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_DTHREG (pi/2000),
+  GAMMA_TEND (8.81e6), GAMMA_ITMAX, GAMMA_DPD (dumps per decade of t, 100).
+*/
 #include "../../environment.h"
 #include "../../grid.h"
 #include "../../constants.h"
 #include "../../simu.h"
 
-#ifndef BM_
-#define BM_
-#define LORENTZ_ 1
-#endif
+static int    envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
+static double envDbl(const char *k, double d){ const char *s = getenv(k); return s ? atof(s) : d; }
 
-// 2D validation: Blandford-McKee blast wave in a spherical (r, theta) wedge that
-// INCLUDES the axis, theta in [0, pi/32]. Variant of BM.cpp (whose wedge is the thin
-// off-axis slice [99pi/3200, pi/32]). A spherically symmetric flow must stay identical
-// in every track (well-balancing of the p cot(theta) source against the theta flux of
-// pressure), match the single-track run GAMMA_NTH=1 (same radial grid and regrid, no
-// theta coupling) and follow BM: Gamma behind the shock ~ t^-3/2.
-// Environment: GAMMA_NTH tracks (default 32), GAMMA_NR radial cells (default 200),
-// GAMMA_ITMAX iteration cap.
-static int envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
-static int Nth = envInt("GAMMA_NTH", 32);
-static int Nr  = envInt("GAMMA_NR", 200);
-static long ITMAX = envInt("GAMMA_ITMAX", 2000000000);   // iteration cap (short determinism runs)
+static int    Nth     = envInt("GAMMA_NTH", 32);
+static double lfac0   = envDbl("GAMMA_LFAC0", 100.);    // fluid Gamma behind the shock at t0
+static int    Ndn     = envInt("GAMMA_NDN", 1000);
+static int    Nup     = envInt("GAMMA_NUP", 100);
+static int    Nsub    = envInt("GAMMA_NSUB", 64);
+static int    Nmax    = envInt("GAMMA_NMAX", 4000);
+static double upfac   = envDbl("GAMMA_UPFAC", 10.);
+static int    upn     = envInt("GAMMA_UPN", 10);
+static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);
+static double t_end   = envDbl("GAMMA_TEND", 8.81e6);
+static long   ITMAX   = envInt("GAMMA_ITMAX", 2000000000);
+static double dpd     = envDbl("GAMMA_DPD", 100.);
 
-// set shell and CBM parameters
-static double n0      = 1.;           // cm-3:    CBM number density
-static double rho0    = n0*mp_;       // g.cm-3:  comoving CBM mass density
-static double eta     = 1.e-5;        //          eta = p/(rho*c^2)
-static double th_simu = PI/32.;        // rad:     simulation angle
-static double th_min  = 0.;            // rad:     wedge includes the axis
+static double split_S = 3.;
+static double merge_S = 0.1;
 
-// normalisation constants:
-static double rhoNorm = rho0;                 // density normalised to CBM density
-static double lNorm = c_;                     // distance normalised to c
-static double vNorm = c_;                     // velocity normalised to c
-static double pNorm = rhoNorm*vNorm*vNorm;    // pressure normalised to rho_CMB/c^2
+// medium and blast
+static double n_ext   = 1.;            // cm^-3
+static double eta     = 1.e-5;         // p/(rho c^2) of the medium
+static double Etot    = 1.e53;         // erg
+static double th_simu = PI/32.;
+static double th_min  = 0.;
 
-// BM parameters
-static double Etot = 1.e53;     // erg
-static double n_ext = 1.e0;      // external medium number density
-static double tinit = 4.e6;    // s,starting time (determines initial position of BW)
-static double lfacstart = 1000;  // starting lfac behind the shock (determines initial position of BW)
-static double Rscale = 1.e17;   // cm
-static double k = 0.;           // ext medium density profile
+// normalisation: density to the medium, lengths in light-seconds
+static double rhoNorm = n_ext*mp_;
+static double lNorm   = c_;
+static double vNorm   = c_;
+static double pNorm   = rhoNorm*vNorm*vNorm;
 
-// intermediate quantities (Shock description)
-#if (LORENTZ_ == 1)
-  static double lfacShock2 = 2*lfacstart*lfacstart;
-  static double tstart = pow(Etot*(17.)/(8.*PI*n_ext* mp_*pow(c_,5.)*lfacShock2), 1./3.);
-#else
-  static double tstart = tinit;
-  static double lfacShock2 = Etot * (17.- 4.*k)/(8.*PI*n_ext*mp_*pow(tstart,3)*pow(c_,5));
-  // Blandford&McKee(1976) eq. 69}
-#endif
-static double RShock = c_*tstart*(1.-1./(1.+2.*(4.-k)*lfacShock2));
-  // Blandford&McKee(1976) eq. 27
-static double rhoa = n_ext*mp_*pow(RShock/Rscale, -k);
-static double pa = rhoa*eta*c_*c_;
-static double ha = c_*c_ + pa*GAMMA_/(GAMMA_-1.)/rhoa;
-static double pf = 2./3.*lfacShock2*ha*rhoa;
-static double lfacf = sqrt(fmax(1.,.5*lfacShock2));
-static double Df = 2.*lfacShock2*rhoa;
-  // Blandford&McKee(1976) eq. 8-10
+// BM (1976) at t0 set by Gamma0: Gamma_sh^2 = 2 Gamma0^2, E = 8 pi n mp c^5 t^3 Gamma_sh^2 / 17
+static double G2sh0   = 2.*lfac0*lfac0;
+static double tstart  = pow(Etot*17./(8.*PI*n_ext*mp_*pow(c_,5.)*G2sh0), 1./3.);
+static double RShock  = c_*tstart*(1. - 1./(1. + 8.*G2sh0));       // cm
+static double width0  = RShock/G2sh0;                               // cm, R/Gamma_sh^2
 
-// grid size from shock position
-static double rmin0 = RShock*(1.-50./lfacShock2);
-static double rmax0 = RShock*(1.+50./lfacShock2);
+// BM primitives (normalised) at radius r (cm), time t (s); outside the shock: the medium
+static void calcBM(double r, double t, double *rho, double *v, double *p){
+  double G2  = Etot*17./(8.*PI*n_ext*mp_*pow(c_,5.)*pow(t,3.));
+  double chi = (1. + 8.*G2)*(1. - r/(c_*t));
+  if (chi < 1.){ *rho = 1.; *v = 0.; *p = eta; return; }
+  double ha  = 1. + eta*GAMMA_/(GAMMA_-1.);
+  double pf  = 2./3.*G2*ha;                    // units of rho_ext c^2
+  double lf2 = 0.5*G2/chi + 1.;
+  double D   = 2.*G2*pow(chi, -7./4.);
+  *p   = pf*pow(chi, -17./12.);
+  *rho = D/sqrt(lf2);
+  *v   = sqrt(1. - 1./lf2);
+}
 
-
-static void calcBM(double r, double t, double *rho, double *u, double *p){
-  // returns normalised primitive variables for BM solution at position r (denormalised).
-
-  // repeating from above (these are local)
-  double lfacShock2 = Etot * (17.- 4.*k)/(8.*PI*n_ext*mp_*pow(t,3)*pow(c_,5));
-    // Blandford&McKee(1976) eq. 69
-  double RShock = c_*t*(1.-1./(1.+2.*(4.-k)*lfacShock2));
-    // Blandford&McKee(1976) eq. 27
-  double rhoa = n_ext*mp_*pow(RShock/Rscale, -k);
-  double pa = rhoa*eta*c_*c_;
-  double ha = c_*c_ + pa*GAMMA_/(GAMMA_-1.)/rhoa;
-  double pf = 2./3.*lfacShock2*ha*rhoa;
-  double lfacf = sqrt(fmax(1.,.5*lfacShock2));
-  double Df = 2.*lfacShock2*rhoa;
-    // Blandford&McKee(1976) eq. 8-10
-
-  double chi = (1. + 2.*(4.-k)*lfacShock2) * (1. - r/(c_*t));
-  *p = pf*pow(chi, -(17.-4.*k)/(12.-3.*k)) / pNorm;
-  double lfac = sqrt(lfacf*lfacf/chi + 1);  // (+1) to ensure lfac>1
-  double D = Df*pow(chi, -(7.-2.*k)/(4.-k));
-    // Blandford&McKee(1976) eq. 28-30 / 65-67
-  *rho = D/lfac / rhoNorm;
-  *u = c_*sqrt(1.-1./(lfac*lfac))*lfac / vNorm;
-
+// (D, S, E = tau + D) -> (rho, v, p) for the ideal gas, 1D radial: bisection on p
+static void cons2primIC(double D, double S, double E, double *rho, double *v, double *p){
+  double g = GAMMA_;
+  double lo = 0., hi = E;
+  for (int n = 0; n < 200; ++n){
+    double pm = 0.5*(lo + hi);
+    double vm = S/(E + pm);
+    double r  = D*sqrt(1. - vm*vm);
+    double pn = (g-1.)/g*((E + pm)*(1. - vm*vm) - r);
+    if (pn > pm) lo = pm; else hi = pm;
+  }
+  *p = 0.5*(lo + hi);
+  *v = S/(E + *p);
+  *rho = D*sqrt(1. - (*v)*(*v));
 }
 
 
 void loadParams(s_par *par){
 
-  par->tini      = tstart;             // initial time
-  par->ncell[x_] = Nr;                // number of cells in r direction
-  par->ncell[y_] = Nth;               // number of cells in theta direction
-  par->nmax      = Nr + Nr/2;         // max number of cells in MV direction
-  par->ngst      = 2;                 // number of ghost cells (?); probably don't change
+  par->tini      = tstart;
+  par->ncell[x_] = Ndn + Nup;
+  par->ncell[y_] = Nth;
+  par->nmax      = (Nmax > Ndn + Nup + 50) ? Nmax : Ndn + Nup + 50;
+  par->ngst      = 2;
 
   normalizeConstants(rhoNorm, vNorm, lNorm);
 
+  if (worldrank == 0){
+    printf("BMwedge: Gamma0=%.1f t0=%.6e s R_sh=%.6e ls width R/G_sh^2=%.3f ls; Ndn=%d (dr=%.3e width) "
+      "Nup=%d Nth=%d nmax=%d; regrid S=dr/(r_out*%.3e)*G^1.5 in [%.2f,%.2f], x%.0f in %d cells ahead; t_end=%.3e\n",
+      lfac0, tstart, RShock/lNorm, width0/lNorm, Ndn, 50./Ndn, Nup, Nth, par->nmax, dth_reg,
+      merge_S, split_S, upfac, upn, t_end);
+  }
+
 }
 
-int Grid::initialGeometry(){                              
 
-  // slighlty moving the grid to resolve the shock more precisely
-  double rmin = rmin0;
-  double rmax = rmax0;
-  // double rmin = rmin0 + (rmax0-rmin0)/(2.*ncell[r_]);
-  // double rmax = rmax0 + (rmax0-rmin0)/(2.*ncell[r_]);
+int Grid::initialGeometry(){
 
-  // grid defined in length units of light-seconds
-  rmin /= lNorm;
-  rmax /= lNorm;
-  double dr = (rmax-rmin)/ncell[x_];
+  double Rs  = RShock/lNorm;
+  double w   = width0/lNorm;
+  double ddn = 50.*w/Ndn;
+  double dup = 50.*w/Nup;
+  double dth = (th_simu - th_min)/ncell[y_];
 
-  // double logrmin  = log(rmin);
-  // double logrmax  = log(rmax);
-  // double dlogr    = (logrmax-logrmin);
-  
   for (int j = 0; j < ncell[y_]; ++j){
     for (int i = 0; i < ncell[x_]; ++i){
       Cell *c = &Cinit[j][i];
-      
-      // double rlog   = (double) dlogr*(i+0.5)/ncell[x_] + logrmin;
-      // double rlogL  = (double) dlogr*(i  )/ncell[x_] + logrmin;
-      // double rlogR  = (double) dlogr*(i+1)/ncell[x_] + logrmin;
-      // double r_ls   = exp(rlog);
-      // double dr_ls  = exp(rlogR) - exp(rlogL);
-
-      double r      = rmin + (i+0.5)*dr;
-      double th     = (double) th_min + (th_simu - th_min)*(j+0.5)/ncell[y_];
-      double dth    = (th_simu - th_min)/ncell[y_];
-
-      c->G.x[x_]    = r;
-      c->G.dx[x_]   = dr;
-      c->G.x[y_]    = th;
-      c->G.dx[y_]   = dth;
-
+      double r, dr;
+      if (i < Ndn){ dr = ddn; r = Rs - 50.*w + (i+0.5)*ddn; }
+      else        { dr = dup; r = Rs + (i-Ndn+0.5)*dup; }
+      c->G.x[x_]  = r;
+      c->G.dx[x_] = dr;
+      c->G.x[y_]  = th_min + (j+0.5)*dth;
+      c->G.dx[y_] = dth;
       c->computeAllGeom();
     }
   }
   return 0;
+
 }
+
 
 int Grid::initialValues(){
 
-  // Careful, geometrical quantities are already normalised when using this function.
+  if (GAMMA_ != 4./3.){ printf("WARNING - Set GAMMA_ to 4./3.\n"); }
+  if (VI != 1.){ printf("WARNING - Set VI to 1.\n"); }
 
-  if (GAMMA_ != 4./3.){
-    printf("WARNING - Set GAMMA_ to 4./3.\n");
-  }
-  if (VI != 1.){
-    printf("WARNING - Set VI to 1.\n");
-  }
-
-  // initialise grid
-  for (int j = 0; j < ncell[F1]; ++j){        // loop through cells along theta
-    for (int i = 0; i < ncell[MV]; ++i){      // loop through cells along r
+  double g = GAMMA_;
+  for (int j = 0; j < ncell[F1]; ++j){
+    for (int i = 0; i < ncell[MV]; ++i){
       Cell *c = &Cinit[j][i];
-
-      double r = c->G.x[x_];                  // ls:  radial coordinate
-      double dr = c->G.dx[x_];                  // ls:  radial coordinate
-      double r_denorm = r*lNorm;
-      double dr_denorm = dr*lNorm;
-
-      if ( r_denorm > RShock){   // if in the shell tail
-        double rho = n_ext*mp_*pow(r_denorm/Rscale, -k);
-        c->S.prim[RHO]  = rho / rhoNorm;
-        c->S.prim[VV1] = 0;
-        c->S.prim[VV2] = 0;
-        c->S.prim[PPP] = eta*rho*c_*c_/pNorm;
-        c->S.prim[TR1] = 1.;
+      double r  = c->G.x[x_];             // ls
+      double dr = c->G.dx[x_];
+      double rho, v, p;
+      if (i >= Ndn){                      // upstream: exact medium
+        rho = 1.; v = 0.; p = eta;
       }
-      else{
-
-        // computing an average over each cell
-        int nbins = 1000;
-        double ddx = dr_denorm / nbins;
-        double xl = r_denorm - dr_denorm/2.;
-        double xr = xl+ddx;
-        double dV = 4./3.*PI*(pow(r_denorm+dr_denorm/2.,3) - pow(r_denorm-dr_denorm/2., 3));
-        double rho=0,v=0,p=0;
-
-        for (int ix = 0; ix < nbins; ++ix){
-          double x = (xr+xl)/2.;
-          double ddV = 4./3.*PI*(xr*xr*xr-xl*xl*xl);
-          double chi = (1. + 2.*(4.-k)*lfacShock2) * (1. - x/(c_*tstart));
-          double dp = pf*pow(chi, -(17.-4.*k)/(12.-3.*k));
-          double dlfac = sqrt(lfacf*lfacf/chi + 1);  // (+1) to ensure lfac>1
-          double dD = Df*pow(chi, -(7.-2.*k)/(4.-k));
-            // Blandford&McKee(1976) eq. 28-30 / 65-67
-          double drho = dD/dlfac;
-          double dv = c_*sqrt(1.-1./(dlfac*dlfac));
-
-          // printf("%le\n", v);
-
-          rho += drho*ddV / dV;
-          v += dv*ddV / dV;
-          p += dp*ddV / dV;
-
-          xl = xr;
-          xr += ddx;
+      else {                              // volume average of D, S, tau over Nsub bins
+        double sD = 0., sS = 0., sE = 0., sV = 0.;
+        for (int n = 0; n < Nsub; ++n){
+          double rl = r - dr/2. + n*dr/Nsub, rr = rl + dr/Nsub;
+          double rm = 0.5*(rl + rr);
+          double dV = rr*rr*rr - rl*rl*rl;
+          double br, bv, bp;
+          calcBM(rm*lNorm, tstart, &br, &bv, &bp);
+          double lf2 = 1./(1. - bv*bv);
+          double h   = 1. + g/(g-1.)*bp/br;
+          sD += br*sqrt(lf2)*dV;
+          sS += br*h*lf2*bv*dV;
+          sE += (br*h*lf2 - bp)*dV;
+          sV += dV;
         }
-
-        c->S.prim[RHO] = rho/rhoNorm;
-        c->S.prim[VV1] = v/vNorm;
-        c->S.prim[VV2] = 0;
-        c->S.prim[PPP] = p/pNorm;
-        c->S.prim[TR1] = 2.;
-
-        // c->S.prim2cons(c->G.x[r_]);
-        // c->S.cons2prim(c->G.x[r_]);
+        cons2primIC(sD/sV, sS/sV, sE/sV, &rho, &v, &p);
       }
+      c->S.prim[RHO] = rho;
+      c->S.prim[VV1] = v;
+      c->S.prim[VV2] = 0.;
+      c->S.prim[PPP] = p;
+      c->S.prim[TR1] = (i < Ndn) ? 2. : 1.;
     }
-  } 
+  }
   return 0;
 
 }
@@ -225,26 +196,17 @@ int Grid::initialValues(){
 
 void Grid::userKinematics(int it, double t){
 
-  // setting lower and higher i boundary interface velocities
-  // set by boundary velocity:
-  // double vIn  = 0;
-  double vOut = 1.05;
-
-  int j = jLbnd+1;
-  int i = iRbnd[j]-10;
-  if (Ctot[j][i].S.prim[UU1] < 1.e-3 and it > 1000){
-    vOut = 0.;  
-  }
-  
+  UNUSED(it);
+  UNUSED(t);
+  // outer face (and its ghost face) at 1.05 c; all others at the contact speed
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int n = 0; n < ngst; ++n){
-      int    iL = n;
-      int    iR = ntrack[j]-2-n;
-      // Itot[j][iL].v = vIn;
-      Itot[j][iR].v = vOut;
+      Itot[j][ntrack[j]-2-n].v = 1.05;
     }
   }
+
 }
+
 
 void Cell::userSourceTerms(double dt){
 
@@ -252,136 +214,75 @@ void Cell::userSourceTerms(double dt){
 
 }
 
+
 void Grid::userBoundaries(int it, double t){
 
-  // for (int j = 0; j < nde_nax[F1]; ++j){
-  //   for (int i = 0; i <= iLbnd[j]; ++i){
-  //     Cell *c = &Ctot[j][i];
-  //     double rho, u, p;
-  //     double r = c->G.x[r_]*lNorm;
-  //     calcBM(r, t, &rho, &u, &p);
-  //     c->S.prim[RHO] = rho;
-  //     c->S.prim[UU1] = u;
-  //     c->S.prim[PPP] = p;
-  //   }
-  // }
-
-  UNUSED(t);
   UNUSED(it);
+  UNUSED(t);
 
 }
 
 
 int Grid::checkCellForRegrid(int j, int i){
 
-  Cell c = Ctot[j][i];
+  // reads track j only (see header)
+  Cell *c    = &Ctot[j][i];
+  double rout = Ctot[j][iRbnd[j]-1].G.x[r_];
+  double S    = c->G.dx[r_]/(rout*dth_reg)*pow(c->S.lfac(), 1.5);
 
-  // double trac = c.S.prim[TR1];           // get tracer value
-  double r   = c.G.x[r_];                   // get cell radial coordinate
-  double dr  = c.G.dx[r_];                  // get cell radial spacing
-  double dth = c.G.dx[t_];                  // get cell angular spacing
-  double ar  = dr / (r*dth);                // calculate cell aspect ratio
-  // double rOut = Ctot[j][iRbnd[j]-1].G.x[x_];
-  // double ar  = dr / (rOut*dth);                // calculate cell aspect ratio
-
-  // printf("%le\n", ar);
-
-  // target from the cell's OWN track. BM.cpp reads the reference track jLbnd+1 here, but
-  // Grid::regrid splits/merges tracks in parallel (omp over j), so other threads read that
-  // track mid-regrid: the cell count then depends on thread timing (1 vs 8 threads gave
-  // 3647 vs 3614 cells after 2000 its). Identical criterion while the tracks agree.
-  int jtrk = j;
-  double rmin = Ctot[jtrk][iLbnd[jtrk]+1].G.x[r_];
-  double rmax = Ctot[jtrk][iRbnd[jtrk]-1].G.x[r_];
-  double delta_r = rmax - rmin;
-  // / Nr, not / nact (BM.cpp): with CIRC_REGRID_ disabled a merge is not paid back by a
-  // split, so dividing by the live count is a feedback loop -- every unshocked cell starts at
-  // the mean size, below merge_DR = 1.2 x target, each merge lowers nact and raises the
-  // target, and the track collapsed to 2 cells by it ~4300 (t stuck at 9.485e5 s).
-  double target_dr = delta_r / Nr;
-
-  double split_DR   = 5.;                   // set upper bound as ratio of target_AR
-  double merge_DR   = 0.3;                  // set upper bound as ratio of target_AR
-
-  if (c.S.lfac() < 2.){
-    split_DR = 20;
-    merge_DR = 1.2;
+  // shock = outermost cell with p above the medium's; refine the upn cells ahead of it
+  int iS = iLbnd[j]+1;
+  for (int ii = iRbnd[j]-1; ii > iLbnd[j]; --ii){
+    if (Ctot[j][ii].S.prim[PPP] > 1.5*eta){ iS = ii; break; }
   }
+  int dist = i - iS;
+  if (dist > 0 and dist <= upn) S *= upfac;
 
-  if (dr > split_DR * target_dr) {          // if cell is too long for its width
-    return(split_);                       // split
-  }
-  if (dr < merge_DR * target_dr) {          // if cell is too short for its width
-    return(merge_);                       // merge
-  }
+  if (S > split_S) return(split_);
+  if (S < merge_S) return(merge_);
   return(skip_);
+
 }
 
 
 void Cell::user_regridVal(double *res){
-  // user function to find regrid victims
-  // adapts the search to special target resolution requirements
-  // depending on the tracer value
 
-  if (S.lfac() < 2.){
-    *res /= 4;
-  }
+  // only used by CIRC_REGRID_ (disabled): the same score without the shock factor
+  *res = G.dx[r_]/(G.x[r_]*dth_reg)*pow(S.lfac(), 1.5);
 
 }
 
 
 void FluidState::cons2prim_user(double *rho, double *p, double *uu){
 
+  UNUSED(rho);
+  UNUSED(p);
   UNUSED(uu);
-  // double ratio = 1.e-5;
-  // double p0   = eta*rho0*c_*c_;
-
-  // *p = fmax(*p, ratio*p0/pNorm);
-  // *rho = fmax(*rho, ratio*rho0/rhoNorm);
-
-  return;
 
 }
 
+
 void Simu::dataDump(){
 
-  // datadump in log time:
-  int ndumps_per_decade = 20;
-  static double t_last_dump = tstart;
-  double logdiff = log10(t)-log10(t_last_dump);
-  if (logdiff > 1./ndumps_per_decade){
-    t_last_dump = t; 
-    grid.printCols(it, t); 
+  static double t_next = 0.;
+  if (t_next == 0.) t_next = tstart*pow(10., 1./dpd);
+  if (t >= t_next){
+    grid.printCols(it, t);
+    while (t_next <= t) t_next *= pow(10., 1./dpd);
   }
 
 }
 
+
 void Simu::runInfo(){
 
-  // if ((worldrank == 0) and (it%1 == 0)){ printf("it: %ld time: %le\n", it, t);}
-  if ((worldrank == 0) and (it%100 == 0)){ printf("it: %ld time: %le\n", it, t);}
+  if ((worldrank == 0) and (it%100 == 0)){ printf("it: %ld time: %le dt: %le\n", it, t, dt); fflush(stdout); }
 
 }
+
 
 void Simu::evalEnd(){
 
-  //if (it > 3000){ stop = true; }
-  if (t > 3.33e6 or it >= ITMAX){ grid.printCols(it, t); stop = true; }
+  if (t > t_end or it >= ITMAX){ grid.printCols(it, t); stop = true; }
 
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
