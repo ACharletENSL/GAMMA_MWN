@@ -897,20 +897,33 @@ void Grid::computeFluxes(){
       }
     }
   }
-  // computing fluxes
+  // Transverse gradients of EVERY cell first. The reconstruction at the (j, j+1) interface
+  // uses grad_f1 of both tracks; computing them inside the flux loop below (as before) left
+  // track j+1's from the previous call -- a substep old, and after a regrid not even the
+  // same cells. Each call writes only its own cell's grad_f1, so this loop has no race.
+  #pragma omp parallel for schedule(static)
   for (int j = 0; j < nde_nax[F1]-1; ++j){
+    for (int i = 0; i < ntrack[j]; ++i){ computeTransGradients(j,i); }
+  }
+
+  // computing fluxes
+  // Parity colouring over j: the even pass writes tracks {0,1},{2,3},... and the odd pass
+  // {1,2},{3,4},..., so no two iterations of one pass touch the same track. The old loop
+  // ran in parallel over i, but several i of track j share a neighbour cn on track j+1,
+  // so it raced on cn->flux, cn->dt_loc and measureShock(c0, cn). Within a track i runs
+  // serially: every cell accumulates its F1 fluxes in the same order (that of the serial
+  // loop) whatever the thread count, so the result is bit-identical across thread counts.
+  for (int parity = 0; parity < 2; ++parity){
+  #pragma omp parallel for schedule(static)
+  for (int j = parity; j < nde_nax[F1]-1; j += 2){
     double jpos = Ctot[j][iLbnd[j]+1].G.x[F1] + Ctot[j][iLbnd[j]+1].G.dx[F1]/2.;
 
-    // parralellising on MV here to avoid mismatch with neighbouring tracks
-    #pragma omp parallel for 
     for (int i = 0; i < ntrack[j]; ++i){
 
       Cell *c0 = &Ctot[j][i];
       double x0 = c0->G.x[MV];
       double xL0 = x0 - c0->G.dx[MV]/2.;
       double xR0 = x0 + c0->G.dx[MV]/2.;
-
-      computeTransGradients(j,i);
 
       // We reconstruct on the (+) side of the track (or R-side)
       // this will be taken into account in the choice of gradients of reconstructStates()
@@ -946,7 +959,8 @@ void Grid::computeFluxes(){
         }
 
       }
-    }  
+    }
+  }
   }
 }
   
