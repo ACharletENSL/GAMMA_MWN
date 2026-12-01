@@ -2,7 +2,7 @@
 Analysis of the 2D validation runs (hpc/tests2d): GAMMA paper (Ayache+2022) Sect. 3.2-3.3
 plus a Blandford-McKee wedge on the axis.
 
-  python tests2d.py isen   <figdir> <run_N20> <run_N50> ...   L1 vs exact, planar isentropic wave
+  python tests2d.py isen   <figdir> [--angle deg] <run_N20> ...  L1 vs exact, planar isentropic wave
   python tests2d.py st     <figdir> <run> [<run> ...]          2D Riemann problem: map + x<->y mirror
   python tests2d.py bm     <figdir> <run_wedge> [<run_1track>] BM wedge: track spread, Gamma(t), R(t)
   python tests2d.py regress <run_a> <run_b>                    same problem, two codes: final-state diff
@@ -94,7 +94,7 @@ def cmd_isen(figdir, runs):
         rows.append(dict(run=os.path.basename(run.rstrip('/')), path=run, t=t, ncell=len(df), L1=L1, dx=np.median(d.dx)))
     tab = pd.DataFrame(rows).sort_values('dx', ascending=False).reset_index(drop=True)
     tab['N_paper'] = np.rint(1.35/tab.dx).astype(int)
-    tab['rate'] = np.r_[np.nan, -np.diff(np.log(tab.L1))/np.diff(np.log(tab.dx))]
+    tab['rate'] = np.r_[np.nan, np.diff(np.log(tab.L1))/np.diff(np.log(tab.dx))]
     tab['L1_paper'] = [PAPER_T2.get(n, np.nan) for n in tab.N_paper]
     print(tab.drop(columns='path').to_string(index=False, float_format=lambda v: f'{v:.3e}'))
     os.makedirs(figdir, exist_ok=True)
@@ -261,6 +261,9 @@ def cmd_ident(a, b):
 if __name__ == '__main__':
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == 'isen':
+        if len(args) > 2 and args[1] == '--angle':
+            ISEN['angle'] = float(args[2])*np.pi/180.
+            args = [args[0]] + args[3:]
         cmd_isen(args[0], args[1:])
     elif cmd == 'st':
         cmd_st(args[0], args[1:])

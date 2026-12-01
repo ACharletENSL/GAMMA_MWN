@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a 2D GAMMA binary from a git ref, without touching any working tree.
 #
-#   hpc/tests2d/build.sh <ref> <tag> <INITIAL> <GEOMETRY> <HYDRO> <EOS> <GAMMA_> <CFL_>
+#   hpc/tests2d/build.sh <ref> <tag> <INITIAL> <GEOMETRY> <HYDRO> <EOS> <GAMMA_> <CFL_> [<tests_ref>]
 #
 # e.g. build.sh jet2d-base isen_base Tests/isen2D cartesian rel_cart IDEAL_EOS_ '(5./3.)' 0.2
 #
@@ -9,9 +9,11 @@
 # (NUM_D 2, DIMENSIONS 2d, IO text2d, the geometry/hydro/EOS/CFL given) is applied to
 # THAT copy only, so the branch keeps the 1D Makefile/environment.h that setup.py drives.
 # make -B always: the Makefile tracks no header dependencies.
+# <tests_ref>: take src/Initial from that ref instead, so a baseline code (<ref>) runs
+# exactly the same initial-condition files as the fixed one.
 set -euo pipefail
-[ $# -eq 8 ] || { sed -n 2,12p "$0"; exit 2; }
-ref=$1; tag=$2; init=$3; geom=$4; hydro=$5; eos=$6; gma=$7; cfl=$8
+[ $# -eq 8 ] || [ $# -eq 9 ] || { sed -n 2,14p "$0"; exit 2; }
+ref=$1; tag=$2; init=$3; geom=$4; hydro=$5; eos=$6; gma=$7; cfl=$8; tref=${9:-}
 
 G2D=${G2D:-$HOME/work/GAMMA_2D}
 REPO=$G2D/repo
@@ -19,6 +21,11 @@ B=$G2D/build/$tag
 rm -rf "$B"; mkdir -p "$B"
 git -C "$REPO" archive "$ref" | tar -x -C "$B"
 rev=$(git -C "$REPO" rev-parse --short "$ref")
+if [ -n "$tref" ]; then
+  rm -rf "$B/src/Initial"
+  git -C "$REPO" archive "$tref" src/Initial | tar -x -C "$B"
+  rev="$rev+tests@$(git -C "$REPO" rev-parse --short "$tref")"
+fi
 
 cd "$B"
 sed -i -E \

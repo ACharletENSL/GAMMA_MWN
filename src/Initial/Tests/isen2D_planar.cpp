@@ -37,7 +37,9 @@ static double v_ref   = 0.;
 static double p_ref   = 1.e2;
 static double alpha   = 1.;
 static double L       = 0.3;
-static double angle   = M_PI/4.;//0;//M_PI/4.;
+// propagation angle in degrees from GAMMA_ANGLE (default 45, the diagonal); 0 aligns the
+// wave with the moving direction x, the control that isolates the cost of the diagonal
+static double angle   = envInt("GAMMA_ANGLE", 45)*M_PI/180.;
 
 
 void loadParams(s_par *par){

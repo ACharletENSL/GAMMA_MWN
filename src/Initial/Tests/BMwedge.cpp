@@ -14,10 +14,12 @@
 // in every track (well-balancing of the p cot(theta) source against the theta flux of
 // pressure), match the single-track run GAMMA_NTH=1 (same radial grid and regrid, no
 // theta coupling) and follow BM: Gamma behind the shock ~ t^-3/2.
-// Environment: GAMMA_NTH tracks (default 32), GAMMA_NR radial cells (default 200).
+// Environment: GAMMA_NTH tracks (default 32), GAMMA_NR radial cells (default 200),
+// GAMMA_ITMAX iteration cap.
 static int envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
 static int Nth = envInt("GAMMA_NTH", 32);
 static int Nr  = envInt("GAMMA_NR", 200);
+static long ITMAX = envInt("GAMMA_ITMAX", 2000000000);   // iteration cap (short determinism runs)
 
 // set shell and CBM parameters
 static double n0      = 1.;           // cm-3:    CBM number density
@@ -356,7 +358,7 @@ void Simu::runInfo(){
 void Simu::evalEnd(){
 
   //if (it > 3000){ stop = true; }
-  if (t > 3.33e6){ grid.printCols(it, t); stop = true; }
+  if (t > 3.33e6 or it >= ITMAX){ grid.printCols(it, t); stop = true; }
 
 }
 
