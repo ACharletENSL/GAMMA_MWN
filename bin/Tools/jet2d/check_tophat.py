@@ -1,0 +1,163 @@
+"""
+Hydro checks of a TopHatWind run (src/Initial/Jets/TopHatWind.cpp): cold top-hat shell,
+E_iso = 1e53 erg, Gamma0 = 200, theta_j = 0.1, Delta0 = c * 1 s, R0 = 1e12 cm, wind A_* = 1.
+
+  python check_tophat.py <run_dir> [<figdir>]
+
+<run_dir> holds results/Last/phys*.out (text2d: t nact j i x y dx dy dlx dly rho vx vy p D sx sy
+tau trac Sd), x in light-seconds, t in s, rho in rho0' (the shell's initial comoving density),
+p in rho0' c^2.
+
+Per dump, on the axis track (j = 0):
+  R_FS  outer edge of the outermost cell hotter than 1.5 x the local wind (p > 1.5 eta rho_w c^2)
+  R_CD  outer edge of the outermost ejecta cell (tracer > 0.5)
+  R_RS  inner edge of the innermost SHOCKED ejecta cell (p/rho > 100 Theta0); none once crossed
+  f_un  unshocked fraction of the ejecta rest mass on the axis track
+  G3    rest-mass-weighted Gamma of the shocked ejecta, G2 that of the shocked wind
+Expected (thick shell in a wind, constant rho4'/rho1 = R_dec/Delta0 = 1.5e4): G3 ~ 96.5 flat
+until the RS crosses at R ~ 5.4e14 cm (1.8e4 ls); then Gamma ~ R^-1/2 (BM, k = 2).
+Also: total energy (lab, minus rest mass) over the box vs the initial; spread across the
+core tracks (theta < theta_j - 0.03) of R_FS and G3; polar-ish maps of Gamma and log rho.
+"""
+import os, sys, glob
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+# physical set-up (as in TopHatWind.cpp)
+c = 2.99792458e10
+Eiso, G0, thj, T, Astar, R0 = 1e53, 200., 0.1, 1., 1., 1e12
+A = 5e11*Astar
+Theta0, eta_w = 5e-5, 1e-5
+D0 = c*T
+h0 = 2.5*Theta0 + np.sqrt(2.25*Theta0**2 + 1.)
+rho0 = Eiso/(4*np.pi*R0**2*D0*c**2*(G0**2*h0 - Theta0 - G0))
+R_dec = Eiso/(4*np.pi*A*c**2*G0**2)
+R_cross_an = 5.4e14
+G3_an = 96.5
+
+
+def dumps(run):
+    return sorted(glob.glob(os.path.join(run, 'results', 'Last', 'phys*.out')))
+
+
+def load(f):
+    d = pd.read_csv(f, sep=' ')
+    d['G'] = 1./np.sqrt(1. - d.vx**2 - d.vy**2)
+    rw = A/(d.x*c)**2/rho0
+    d['hot'] = d.p > 1.5*eta_w*rw
+    d['ej'] = d.trac > 0.5
+    d['shej'] = d.ej & (d.p/d.rho > 100*Theta0)
+    # cell volume (ls^3), full sphere factor 2 pi over phi
+    d['dV'] = 2*np.pi/3*((d.x + d.dx/2)**3 - (d.x - d.dx/2)**3)*(np.cos(d.y - d.dy/2) - np.cos(d.y + d.dy/2))
+    return d
+
+
+def track_stats(e):
+    e = e.sort_values('x')
+    out = dict(n=len(e))
+    hot = e[e.hot]
+    out['R_FS'] = (hot.x + hot.dx/2).max() if len(hot) else np.nan
+    ej = e[e.ej]
+    out['R_CD'] = (ej.x + ej.dx/2).max() if len(ej) else np.nan
+    sh = e[e.shej]
+    out['R_RS'] = (sh.x - sh.dx/2).min() if len(sh) else np.nan
+    M = (ej.D*ej.dV).sum()
+    out['f_un'] = 1. - (sh.D*sh.dV).sum()/M if M > 0 else np.nan
+    out['G3'] = np.average(sh.G, weights=sh.D*sh.dV) if len(sh) else np.nan
+    sw = e[e.hot & ~e.ej]
+    out['G2'] = np.average(sw.G, weights=sw.D*sw.dV) if len(sw) else np.nan
+    out['Gmax'] = e.G.max()
+    return out
+
+
+def series(run):
+    rows = []
+    for f in dumps(run):
+        d = load(f)
+        t = d.t.iloc[0]
+        a = track_stats(d[d.j == 0])
+        core = [track_stats(e) for j, e in d.groupby('j') if e.y.iloc[0] < thj - 0.03]
+        cs = pd.DataFrame(core)
+        E = (d.tau*d.dV).sum()*rho0*c**2*c**3
+        rows.append(dict(t=t, **a, E=E, ncell=len(d),
+                         core_dRFS=(cs.R_FS.max() - cs.R_FS.min())/a['R_FS'] if len(cs) else np.nan,
+                         core_dG3=(cs.G3.max() - cs.G3.min())/np.nanmean(cs.G3) if len(cs) and cs.G3.notna().any() else np.nan))
+    return pd.DataFrame(rows)
+
+
+def maps(run, figdir, nshow=4):
+    fs = dumps(run)
+    pick = [fs[k] for k in np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))[1:]]
+    fig, ax = plt.subplots(2, len(pick), figsize=(3.4*len(pick), 6), squeeze=False)
+    for k, f in enumerate(pick):
+        d = load(f); t = d.t.iloc[0]
+        a = track_stats(d[d.j == 0]); Rf = a['R_FS']
+        # window: from the shell tail (axis) to just ahead of the FS
+        e0 = d[d.j == 0]
+        rmin = (e0.x - e0.dx/2).min()
+        m = (d.x > rmin - 0.2*(Rf - rmin)) & (d.x < Rf + 0.2*(Rf - rmin))
+        s = d[m]
+        for row, (q, lab, kw) in enumerate((('G', r'$\Gamma$', dict(cmap='viridis')),
+                                            ('rho', r'$\log_{10}\rho/\rho_0$', dict(cmap='magma')))):
+            v = s.G if q == 'G' else np.log10(s.rho)
+            sc = ax[row, k].scatter(s.y, (s.x - Rf)/(Rf - rmin), c=v, s=4, marker='s', lw=0, **kw)
+            ax[row, k].axvline(thj, c='w', lw=0.6, ls=':')
+            plt.colorbar(sc, ax=ax[row, k], label=lab)
+            ax[row, k].set_xlabel(r'$\theta$')
+            ax[row, k].set_ylabel(r'$(r - R_{FS})/(R_{FS} - r_{tail})$')
+        ax[0, k].set_title(f't = {t:.3g} s, R_FS = {Rf*c:.3g} cm', fontsize=8)
+    fig.tight_layout(); fig.savefig(os.path.join(figdir, 'maps.png'), dpi=150)
+
+
+def main(run, figdir):
+    os.makedirs(figdir, exist_ok=True)
+    s = series(run)
+    s['R_FS_cm'] = s.R_FS*c
+    with pd.option_context('display.width', 220, 'display.max_columns', 30):
+        cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dG3']
+        print(s[cols].iloc[::max(1, len(s)//20)].to_string(index=False, float_format=lambda v: f'{v:.4g}'))
+    print(f'\nR_dec (thin) = {R_dec:.3e} cm; analytic: G3 = {G3_an}, R_cross = {R_cross_an:.2e} cm')
+    print(f'energy: E(t0) = {s.E.iloc[0]:.4e} erg (true, not iso: Eiso(1-cos th_j)/2 = {Eiso*(1-np.cos(thj))/2:.4e});'
+          f' max |E/E0 - 1| = {np.max(np.abs(s.E/s.E.iloc[0] - 1)):.2e}')
+    cr = s[s.f_un < 0.01]
+    if len(cr):
+        tc, Rc = cr.t.iloc[0], cr.R_FS_cm.iloc[0]
+        print(f'RS crossing (axis, unshocked ejecta < 1%): t = {tc:.4e} s, R_FS = {Rc:.3e} cm '
+              f'({Rc/R_cross_an:.2f} x analytic)')
+        pre = s[(s.f_un > 0.2) & (s.f_un < 0.8)]
+        if len(pre):
+            print(f'G3 while crossing (20-80% unshocked): median {pre.G3.median():.1f}, range {pre.G3.min():.1f}-{pre.G3.max():.1f} (analytic {G3_an})')
+        post = s[s.R_FS_cm > 1.5*Rc]
+        if len(post) > 3:
+            sl = np.polyfit(np.log(post.R_FS_cm), np.log(post.Gmax), 1)[0]
+            print(f'after crossing (R > 1.5 R_cross): dlnGmax/dlnR = {sl:.3f} (BM wind: -0.5)')
+    else:
+        print(f'RS has not crossed by the last dump (f_un = {s.f_un.iloc[-1]:.3f} at R_FS = {s.R_FS_cm.iloc[-1]:.3e} cm)')
+    print(f'core tracks (theta < {thj-0.03:.2f}): max spread of R_FS {np.nanmax(s.core_dRFS):.2e}, of G3 {np.nanmax(s.core_dG3):.2e}')
+
+    fig, ax = plt.subplots(1, 3, figsize=(13, 3.6))
+    ax[0].loglog(s.R_FS_cm, s.Gmax, label=r'max $\Gamma$ (axis)')
+    ax[0].loglog(s.R_FS_cm, s.G3, label=r'$\Gamma_3$ (shocked ejecta)')
+    ax[0].loglog(s.R_FS_cm, s.G2, label=r'$\Gamma_2$ (shocked wind)')
+    ax[0].axhline(G3_an, c='k', ls=':', lw=0.8)
+    ax[0].axvline(R_cross_an, c='k', ls='--', lw=0.8)
+    rr = np.logspace(np.log10(R_cross_an), np.log10(s.R_FS_cm.max()), 20)
+    ax[0].loglog(rr, G3_an*(rr/R_cross_an)**-0.5, 'k-', lw=0.6, label=r'$\propto R^{-1/2}$')
+    ax[0].set_xlabel(r'$R_{FS}$ [cm]'); ax[0].set_ylabel(r'$\Gamma$'); ax[0].legend(frameon=False, fontsize=7)
+    ax[1].semilogx(s.R_FS_cm, s.f_un)
+    ax[1].axvline(R_cross_an, c='k', ls='--', lw=0.8)
+    ax[1].set_xlabel(r'$R_{FS}$ [cm]'); ax[1].set_ylabel('unshocked ejecta fraction (axis)')
+    ax[2].semilogx(s.t, s.E/s.E.iloc[0] - 1)
+    ax[2].set_xlabel('t [s]'); ax[2].set_ylabel(r'$E/E_0 - 1$ (box)')
+    fig.tight_layout(); fig.savefig(os.path.join(figdir, 'tophat_axis.png'), dpi=150)
+    maps(run, figdir)
+    s.to_csv(os.path.join(figdir, 'tophat_series.csv'), index=False)
+    print('figures in', os.path.abspath(figdir))
+
+
+if __name__ == '__main__':
+    run = sys.argv[1]
+    main(run, sys.argv[2] if len(sys.argv) > 2 else os.path.join(run, 'figs'))
