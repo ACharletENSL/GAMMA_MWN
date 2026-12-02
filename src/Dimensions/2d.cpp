@@ -945,7 +945,10 @@ void Grid::computeFluxes(){
         double xn = cn->G.x[MV];
         double xLn = xn - cn->G.dx[MV]/2.;
         double xRn = xn + cn->G.dx[MV]/2.;
-        if (fmin(xR0,xRn) - fmax(xL0,xLn) <= 0.) continue;   // no radial overlap: no face
+        // no face below a round-off sliver: tracks whose boundary faces coincide (TopHatWind:
+        // common r_in, r_out) still overlap ghost and active cells by ~1e-14, and such a face
+        // carries no flux but fed dt_loc with a ghost-active wave speed
+        if (fmin(xR0,xRn) - fmax(xL0,xLn) <= 1.e-9*fmin(c0->G.dx[MV], cn->G.dx[MV])) continue;
 
         Interface Int;
         Int.dim   = F1;
