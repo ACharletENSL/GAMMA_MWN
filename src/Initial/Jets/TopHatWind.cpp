@@ -71,7 +71,7 @@ static double f_zone  = 0.1;            // the paper's score applies within f_zo
 static double f_wc    = 0.05;           // deeper, static wind: dr in [0.5, 2] f_wc r
 #include <vector>
 static std::vector<int> iS_track;       // per-track forward-shock index, refreshed at each regrid sweep
-static double t_end   = envDbl("GAMMA_TEND", 5.e4);  // lab s (R ~ 1.5e15 cm ~ 3 R_cross)
+static double t_end   = envDbl("GAMMA_TEND", 5.e5);  // lab s (R ~ 1.5e16 cm: RS crosses at ~2.7e4 s, then ~1 decade of deceleration)
 static long   ITMAX   = envInt("GAMMA_ITMAX", 2000000000);
 static double dlogt   = envDbl("GAMMA_DLOGT", 0.02); // dump spacing in log10(t)
 
@@ -219,8 +219,11 @@ void Grid::userBoundaries(int it, double t){
   UNUSED(t);
 
   // outer ghosts: the exact unperturbed wind at their radius (the default outflow copy
-  // would feed the last cell's density in through the moving outer face). Inner ghosts
-  // keep the default outflow copy.
+  // would feed the last cell's density in through the moving outer face).
+  // inner ghosts: the outflow copy, but no hotter than the cold shell, p <= Theta0 rho. Behind
+  // the shell is ~vacuum; a plain copy of a HOT tail (once the reverse shock reaches it) is a
+  // piston at the same pressure doing p v work on the domain: +23% of the box energy by
+  // t = 5e4 s (jet5_vlo). Before crossing the tail is cold and the copy is unchanged.
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = iRbnd[j]; i < ntrack[j]; ++i){
       Cell *c = &Ctot[j][i];
@@ -231,6 +234,17 @@ void Grid::userBoundaries(int it, double t){
       c->S.prim[UU2] = 0.;
       c->S.prim[PPP] = p;
       c->S.prim[TR1] = 0.;
+      c->S.prim2cons(c->G.x[r_]);
+      c->S.state2flux(c->G.x[r_]);
+    }
+    for (int i = 0; i <= iLbnd[j]; ++i){
+      Cell *c = &Ctot[j][i];
+      double pc = Theta0*c->S.prim[RHO];
+      if (c->S.prim[PPP] > pc){
+        c->S.prim[PPP] = pc;
+        c->S.prim2cons(c->G.x[r_]);
+        c->S.state2flux(c->G.x[r_]);
+      }
     }
   }
 

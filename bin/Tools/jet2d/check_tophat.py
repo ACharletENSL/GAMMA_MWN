@@ -96,19 +96,21 @@ def maps(run, figdir, nshow=4):
     for k, f in enumerate(pick):
         d = load(f); t = d.t.iloc[0]
         a = track_stats(d[d.j == 0]); Rf = a['R_FS']
-        # window: from the shell tail (axis) to just ahead of the FS
+        G2 = a['G2'] if np.isfinite(a['G2']) else G0
+        w = Rf/(2*G2**2)                     # shocked-wind layer scale R/(2 Gamma^2)
         e0 = d[d.j == 0]
-        rmin = (e0.x - e0.dx/2).min()
-        m = (d.x > rmin - 0.2*(Rf - rmin)) & (d.x < Rf + 0.2*(Rf - rmin))
-        s = d[m]
+        ytail = min((Rf - (e0.x - e0.dx/2).min())/w, 60.)
+        y = (d.x - Rf)/w
+        s = d[(y > -1.1*ytail) & (y < 3.)]
+        ys = (s.x - Rf)/w
         for row, (q, lab, kw) in enumerate((('G', r'$\Gamma$', dict(cmap='viridis')),
                                             ('rho', r'$\log_{10}\rho/\rho_0$', dict(cmap='magma')))):
             v = s.G if q == 'G' else np.log10(s.rho)
-            sc = ax[row, k].scatter(s.y, (s.x - Rf)/(Rf - rmin), c=v, s=4, marker='s', lw=0, **kw)
-            ax[row, k].axvline(thj, c='w', lw=0.6, ls=':')
+            sc = ax[row, k].scatter(s.y, ys, c=v, s=6, marker='s', lw=0, **kw)
+            ax[row, k].axvline(thj, c='k', lw=0.6, ls=':')
             plt.colorbar(sc, ax=ax[row, k], label=lab)
             ax[row, k].set_xlabel(r'$\theta$')
-            ax[row, k].set_ylabel(r'$(r - R_{FS})/(R_{FS} - r_{tail})$')
+            ax[row, k].set_ylabel(r'$(r - R_{FS})\,2\Gamma_2^2/R_{FS}$')
         ax[0, k].set_title(f't = {t:.3g} s, R_FS = {Rf*c:.3g} cm', fontsize=8)
     fig.tight_layout(); fig.savefig(os.path.join(figdir, 'maps.png'), dpi=150)
 
@@ -134,7 +136,10 @@ def main(run, figdir):
         post = s[s.R_FS_cm > 1.5*Rc]
         if len(post) > 3:
             sl = np.polyfit(np.log(post.R_FS_cm), np.log(post.Gmax), 1)[0]
-            print(f'after crossing (R > 1.5 R_cross): dlnGmax/dlnR = {sl:.3f} (BM wind: -0.5)')
+            ok = post.G2.notna()
+            sl2 = np.polyfit(np.log(post.R_FS_cm[ok]), np.log(post.G2[ok]), 1)[0] if ok.sum() > 3 else np.nan
+            print(f'after crossing (R > 1.5 R_cross, {post.R_FS_cm.iloc[0]:.2e}-{post.R_FS_cm.iloc[-1]:.2e} cm): '
+                  f'dlnG2/dlnR = {sl2:.3f}, dlnGmax/dlnR = {sl:.3f} (BM wind: -0.5)')
     else:
         print(f'RS has not crossed by the last dump (f_un = {s.f_un.iloc[-1]:.3f} at R_FS = {s.R_FS_cm.iloc[-1]:.3e} cm)')
     print(f'core tracks (theta < {thj-0.03:.2f}): max spread of R_FS {np.nanmax(s.core_dRFS):.2e}, of G3 {np.nanmax(s.core_dG3):.2e}')
