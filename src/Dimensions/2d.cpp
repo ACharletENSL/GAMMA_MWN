@@ -973,11 +973,24 @@ double Grid::collect_dt(){
 
   double dt = 1.e15;
   double local_dt = 1.e15;
+  // GAMMA_DTDIAG=N: every N calls, print the cell that sets dt (ghosts included)
+  static const int dtdiag = getenv("GAMMA_DTDIAG") ? atoi(getenv("GAMMA_DTDIAG")) : 0;
+  static long ncall = 0;
+  int jm = -1, im = -1;
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]; ++i){
-      local_dt = fmin(local_dt, Ctot[j][i].dt_loc);
+      if (Ctot[j][i].dt_loc < local_dt){ local_dt = Ctot[j][i].dt_loc; jm = j; im = i; }
       Ctot[j][i].dt_loc = 1.e15;  // resetting dt_loc for next update
     }
+  }
+  if (dtdiag > 0 and ncall++ % dtdiag == 0 and jm >= 0){
+    Cell *c = &Ctot[jm][im];
+    printf("dtdiag: dt_loc=%.3e at j=%d i=%d (iLbnd=%d iRbnd=%d ntrack=%d jLbnd=%d jRbnd=%d) x=%.8e dx=%.3e y=%.4e "
+      "rho=%.3e vx=%.9f vy=%.3e p=%.3e trac=%.2f | faces vL=%.9f vR=%.9f\n",
+      local_dt, jm, im, iLbnd[jm], iRbnd[jm], ntrack[jm], jLbnd, jRbnd, c->G.x[MV], c->G.dx[MV], c->G.x[F1],
+      c->S.prim[RHO], c->S.prim[VV1], c->S.prim[VV2], c->S.prim[PPP], c->S.prim[TR1],
+      im > 0 ? Itot[jm][im-1].v : -9., im < ntrack[jm]-1 ? Itot[jm][im].v : -9.);
+    fflush(stdout);
   }
 
   // taking minimum dt accross all processes
