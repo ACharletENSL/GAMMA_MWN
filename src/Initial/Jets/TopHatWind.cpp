@@ -15,9 +15,11 @@
   speed (VI = 1) except the outer face of every track, pushed at vOut = 1.05 c (as in
   Jet.cpp): the buffer ahead of the forward shock grows as 0.05 c t, and wind enters through
   that face from ghost cells reset to the exact A r^-2 profile (userBoundaries). The inner
-  face is Lagrangian (jet tracks: the shell tail; wind tracks: static at R0) -- prescribing it
-  at beta0 in wind tracks would sweep through static cells at ~c, and update_dt has no
-  limit on a cell collapsing under its own moving face.
+  face of EVERY track moves at the axis track's Lagrangian tail speed (~beta0), so all tracks
+  share r_in(t) and r_out(t). (Leaving the wind tracks' inner face static at R0, as first done,
+  made them extend below the jet tracks' tail, where the theta coupling met the jet tracks'
+  Gamma=200 ghost cells: dt collapsed to ~1e-8 s by t ~ 50-110 s. 2d.cpp now also skips ghost
+  cells in the theta coupling.) The wind swept by the inner face leaves through it.
 
   Regrid (checkCellForRegrid): ejecta (tracer > 0.5) keep Lagrangian cells of the initial size
   dr0 = Delta0/Nsh (split > 3 dr0, merge < 0.15 dr0). The wind -- unshocked, shocked by the FS,
@@ -185,12 +187,19 @@ void Grid::userKinematics(int it, double t){
   UNUSED(it);
   UNUSED(t);
 
-  // outer face (and its ghost face) of every track pushed at vOut; all other faces keep
-  // the contact speed set by updateKinematics. Interface::lfac is never read.
+  // outer face (and its ghost face) of every track pushed at vOut; inner face (and its ghost
+  // face) of every track at the axis track's Lagrangian tail speed, so all tracks share
+  // r_in(t) and r_out(t) and their radial domains overlap exactly. (With the wind tracks'
+  // inner face left at R0 they extended below the jet tracks' tail and met their ghosts.)
+  // Wind swept by the inner face leaves through it (outflow ghosts); cells shrinking there
+  // merge at ~f_wc r/2. All other faces keep the contact speed. Single MPI rank assumed
+  // (the axis track is local). Interface::lfac is never read.
+  int ja = jLbnd+1;
+  double vIn = Itot[ja][iLbnd[ja]].v;
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int n = 0; n < ngst; ++n){
-      int iR = ntrack[j]-2-n;
-      Itot[j][iR].v = vOut;
+      Itot[j][ntrack[j]-2-n].v = vOut;
+      Itot[j][n].v = vIn;
     }
   }
 

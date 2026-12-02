@@ -927,12 +927,23 @@ void Grid::computeFluxes(){
 
       // We reconstruct on the (+) side of the track (or R-side)
       // this will be taken into account in the choice of gradients of reconstructStates()
+      // radial ghosts take no part in the theta coupling: their state is a copy, overwritten at
+      // every step, and where neighbouring tracks span different radii a ghost of one faces
+      // ACTIVE cells of the other (TopHatWind: the Gamma=200 tail ghost of the last jet track
+      // against the wind behind the shell). That pairing gave lambda ~ 1e4 c, collapsing dt to
+      // ~1e-8 s, and dragged the wind there to v ~ 0.45 c.
+      bool ghost0 = (i <= iLbnd[j]) or (i >= iRbnd[j]);
+      if (ghost0) continue;
+
       for (std::vector<int>::size_type n = 0; n < c0->neigh[F1][1].size(); ++n){
         int idn = c0->neigh[F1][1][n];
         Cell *cn = &Ctot[0][idn];
+        int jn = cn->nde_ind[0], in = cn->nde_ind[1];
+        if ((in <= iLbnd[jn]) or (in >= iRbnd[jn])) continue;
         double xn = cn->G.x[MV];
         double xLn = xn - cn->G.dx[MV]/2.;
         double xRn = xn + cn->G.dx[MV]/2.;
+        if (fmin(xR0,xRn) - fmax(xL0,xLn) <= 0.) continue;   // no radial overlap: no face
 
         Interface Int;
         Int.dim   = F1;
