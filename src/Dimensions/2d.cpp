@@ -945,10 +945,12 @@ void Grid::computeFluxes(){
         double xn = cn->G.x[MV];
         double xLn = xn - cn->G.dx[MV]/2.;
         double xRn = xn + cn->G.dx[MV]/2.;
-        // no face below a round-off sliver: tracks whose boundary faces coincide (TopHatWind:
-        // common r_in, r_out) still overlap ghost and active cells by ~1e-14, and such a face
-        // carries no flux but fed dt_loc with a ghost-active wave speed
-        if (fmin(xR0,xRn) - fmax(xL0,xLn) <= 1.e-9*fmin(c0->G.dx[MV], cn->G.dx[MV])) continue;
+        if (fmin(xR0,xRn) - fmax(xL0,xLn) <= 0.) continue;   // no radial overlap: no face
+        // a round-off sliver (tracks whose boundary faces coincide -- TopHatWind's common r_in,
+        // r_out -- still overlap ghost and active cells by ~1e-14) keeps its (negligible) flux,
+        // which the BM wedge's balance needs (dropping it: row spread 8e-5 -> 1e-3), but does
+        // not feed dt_loc with its ghost-active wave speed
+        bool sliver = fmin(xR0,xRn) - fmax(xL0,xLn) <= 1.e-9*fmin(c0->G.dx[MV], cn->G.dx[MV]);
 
         Interface Int;
         Int.dim   = F1;
@@ -971,8 +973,10 @@ void Grid::computeFluxes(){
         // through its right face) or lR (entering cn through its left face) from the face
         // position. The old update_dt(F1, Int.lL) converted the double into Interface(int),
         // whose lL = lR = 0, so the theta CFL limit was never applied (dt_cand = 1e15).
-        c0->update_dt(F1, Int);
-        cn->update_dt(F1, Int);
+        if (not sliver){
+          c0->update_dt(F1, Int);
+          cn->update_dt(F1, Int);
+        }
         for (int q = 0; q < NUM_Q; ++q){
           c0->flux[1][F1][q] += Int.flux[q];
           cn->flux[0][F1][q] += Int.flux[q];
