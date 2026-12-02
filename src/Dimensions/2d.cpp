@@ -927,19 +927,21 @@ void Grid::computeFluxes(){
 
       // We reconstruct on the (+) side of the track (or R-side)
       // this will be taken into account in the choice of gradients of reconstructStates()
-      // radial ghosts take no part in the theta coupling: their state is a copy, overwritten at
-      // every step, and where neighbouring tracks span different radii a ghost of one faces
-      // ACTIVE cells of the other (TopHatWind: the Gamma=200 tail ghost of the last jet track
-      // against the wind behind the shell). That pairing gave lambda ~ 1e4 c, collapsing dt to
-      // ~1e-8 s, and dragged the wind there to v ~ 0.45 c.
+      // ghost-ghost pairs are skipped: both states are overwritten at every step, so the pair
+      // only fed the ghosts' dt_loc. Ghost-ACTIVE pairs are kept: where the tracks' boundary
+      // faces differ slightly (BM wedge: each inner face moves at its own contact speed) the
+      // sliver of a neighbour's ghost is the continuation of the boundary, and dropping its
+      // pressure flux unbalances p cot(theta) -- the BM wedge rows then diverged to 10% from
+      // the inner edge. A setup whose tracks span DIFFERENT radii must avoid ghost-active
+      // pairs itself (TopHatWind: common r_in; before that, the jet tracks' Gamma=200 tail
+      // ghost faced the wind tracks' active cells and dt collapsed to ~1e-8 s).
       bool ghost0 = (i <= iLbnd[j]) or (i >= iRbnd[j]);
-      if (ghost0) continue;
 
       for (std::vector<int>::size_type n = 0; n < c0->neigh[F1][1].size(); ++n){
         int idn = c0->neigh[F1][1][n];
         Cell *cn = &Ctot[0][idn];
         int jn = cn->nde_ind[0], in = cn->nde_ind[1];
-        if ((in <= iLbnd[jn]) or (in >= iRbnd[jn])) continue;
+        if (ghost0 and ((in <= iLbnd[jn]) or (in >= iRbnd[jn]))) continue;
         double xn = cn->G.x[MV];
         double xLn = xn - cn->G.dx[MV]/2.;
         double xRn = xn + cn->G.dx[MV]/2.;

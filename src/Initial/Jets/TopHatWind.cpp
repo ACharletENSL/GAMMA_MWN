@@ -18,8 +18,8 @@
   face of EVERY track moves at the axis track's Lagrangian tail speed (~beta0), so all tracks
   share r_in(t) and r_out(t). (Leaving the wind tracks' inner face static at R0, as first done,
   made them extend below the jet tracks' tail, where the theta coupling met the jet tracks'
-  Gamma=200 ghost cells: dt collapsed to ~1e-8 s by t ~ 50-110 s. 2d.cpp now also skips ghost
-  cells in the theta coupling.) The wind swept by the inner face leaves through it.
+  Gamma=200 ghost cells: dt collapsed to ~1e-8 s by t ~ 50-110 s; 2d.cpp keeps ghost-active
+  theta pairs, which the BM wedge needs, so a common r_in is what prevents it here.) The wind swept by the inner face leaves through it.
 
   Regrid (checkCellForRegrid): ejecta (tracer > 0.5) keep Lagrangian cells of the initial size
   dr0 = Delta0/Nsh (split > 3 dr0, merge < 0.15 dr0). The wind -- unshocked, shocked by the FS,
