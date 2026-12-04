@@ -69,6 +69,7 @@ static double upfac   = envDbl("GAMMA_UPFAC", 10.);  // score factor in the upn 
 static int    upn     = envInt("GAMMA_UPN", 10);
 static double f_zone  = 0.1;            // the paper's score applies within f_zone r of the track's outer edge
 static double f_wc    = 0.05;           // deeper, static wind: dr in [0.5, 2] f_wc r
+static double f_vac   = 1.e-4;          // inner ghosts: density x f_vac, cold (~vacuum behind the shell)
 #include <vector>
 static std::vector<int> iS_track;       // per-track forward-shock index, refreshed at each regrid sweep
 static double t_end   = envDbl("GAMMA_TEND", 5.e5);  // lab s (R ~ 1.5e16 cm: RS crosses at ~2.7e4 s, then ~1 decade of deceleration)
@@ -220,10 +221,12 @@ void Grid::userBoundaries(int it, double t){
 
   // outer ghosts: the exact unperturbed wind at their radius (the default outflow copy
   // would feed the last cell's density in through the moving outer face).
-  // inner ghosts: the outflow copy, but no hotter than the cold shell, p <= Theta0 rho. Behind
-  // the shell is ~vacuum; a plain copy of a HOT tail (once the reverse shock reaches it) is a
-  // piston at the same pressure doing p v work on the domain: +23% of the box energy by
-  // t = 5e4 s (jet5_vlo). Before crossing the tail is cold and the copy is unchanged.
+  // inner ghosts: ~vacuum -- the first cell's velocity, 1e-4 of its density, cold
+  // (p = Theta0 rho). Behind the shell is ~vacuum. A plain copy of a HOT tail (once the
+  // reverse shock reaches it) is a piston doing p v work on the domain (+23% of the box
+  // energy by t = 5e4 s, jet5_vlo); capping only its pressure still let the copy STREAM IN
+  // wherever a track's fluid outran the common inner face (the axis tail's speed): x16 in
+  // energy after crossing at 50 tracks (jet9_lo).
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = iRbnd[j]; i < ntrack[j]; ++i){
       Cell *c = &Ctot[j][i];
@@ -239,12 +242,10 @@ void Grid::userBoundaries(int it, double t){
     }
     for (int i = 0; i <= iLbnd[j]; ++i){
       Cell *c = &Ctot[j][i];
-      double pc = Theta0*c->S.prim[RHO];
-      if (c->S.prim[PPP] > pc){
-        c->S.prim[PPP] = pc;
-        c->S.prim2cons(c->G.x[r_]);
-        c->S.state2flux(c->G.x[r_]);
-      }
+      c->S.prim[RHO] *= f_vac;
+      c->S.prim[PPP]  = Theta0*c->S.prim[RHO];
+      c->S.prim2cons(c->G.x[r_]);
+      c->S.state2flux(c->G.x[r_]);
     }
   }
 
@@ -269,11 +270,16 @@ int Grid::checkCellForRegrid(int j, int i){
     iS_track[j] = iS;
   }
 
-  // ejecta: Lagrangian cells of the initial size dr0 (the paper's score below would ask for
-  // ~5e4 cells across the coasting shell at R0, where Gamma0^1.5 r dth_reg ~ 2e-5 ls)
+  // ejecta: target max(dr0, r_out dth_reg / Gamma^1.5). While the shell coasts the paper's term
+  // is far below dr0 (~2e-5 ls at R0, where it alone would ask ~5e4 cells across the shell), so
+  // the ejecta keep their initial Lagrangian size dr0; once the shell decelerates after RS
+  // crossing it takes over, as for the BM wedge -- a fixed dr0 then pinned dt at the tail
+  // (dt/t fell ~100x after crossing).
   if (c->S.prim[TR1] > 0.5){
-    if (dr > 3.*dr0)    return(split_);
-    if (dr < 0.15*dr0)  return(merge_);
+    double rout_e = Ctot[j][iRbnd[j]-1].G.x[r_];
+    double tgt = fmax(dr0, rout_e*dth_reg/pow(c->S.lfac(), 1.5));
+    if (dr > 3.*tgt)    return(split_);
+    if (dr < 0.15*tgt)  return(merge_);
     return(skip_);
   }
 
