@@ -9,7 +9,7 @@ tau trac Sd), x in light-seconds, t in s, rho in rho0' (the shell's initial como
 p in rho0' c^2.
 
 Per dump, on the axis track (j = 0):
-  R_FS  outer edge of the outermost cell hotter than 1.5 x the local wind (p > 1.5 eta rho_w c^2)
+  R_FS  outer edge of the outermost shocked cell (p > 1e3 eta rho_w c^2 or Gamma > 1.05)
   R_CD  outer edge of the outermost ejecta cell (tracer > 0.5)
   R_RS  inner edge of the innermost SHOCKED ejecta cell (p/rho > 100 Theta0); none once crossed
   f_un  unshocked fraction of the ejecta rest mass on the axis track
@@ -47,7 +47,9 @@ def load(f):
     d = pd.read_csv(f, sep=' ')
     d['G'] = 1./np.sqrt(1. - d.vx**2 - d.vy**2)
     rw = A/(d.x*c)**2/rho0
-    d['hot'] = d.p > 1.5*eta_w*rw
+    # shocked: p > 1e3 p_wind or Gamma > 1.05 (1.5 p_wind is passed by numerical heating of the
+    # upstream ~20 R/(2 Gamma^2) ahead of the FS: the wind's p = 1e-5 rho c^2 is tiny)
+    d['hot'] = (d.p > 1e3*eta_w*rw) | (d.G > 1.05)
     d['ej'] = d.trac > 0.5
     d['shej'] = d.ej & (d.p/d.rho > 100*Theta0)
     # cell volume (ls^3), full sphere factor 2 pi over phi

@@ -265,7 +265,9 @@ int Grid::checkCellForRegrid(int j, int i){
     for (int ii = iRbnd[j]-1; ii > iLbnd[j] and rout_ - Ctot[j][ii].G.x[r_] < f_zone*Ctot[j][ii].G.x[r_]; --ii){
       double rwi, pwi;
       windState(Ctot[j][ii].G.x[r_], &rwi, &pwi);
-      if (Ctot[j][ii].S.prim[PPP] > 1.5*pwi){ iS = ii; break; }
+      // a real shock: the wind's p = 1e-5 rho c^2 is so low that numerical heating of the
+      // upstream (merges of slightly moving cells) passes 1.5 p_w ~20 R/(2G^2) ahead of the FS
+      if (Ctot[j][ii].S.prim[PPP] > 1.e3*pwi or Ctot[j][ii].S.lfac() > 1.05){ iS = ii; break; }
     }
     iS_track[j] = iS;
   }
@@ -285,7 +287,7 @@ int Grid::checkCellForRegrid(int j, int i){
 
   // wind: the GAMMA paper's score (Ayache+2022 Sect. 5.2; validated on the BM wedge, BMwedge.cpp)
   //   S = dr/(r_out dth_reg) Gamma^1.5,  split S > 3, merge S < 0.1,  S x upfac in the upn
-  //   cells ahead of the forward shock (outermost cell hotter than 1.5 x the local wind).
+  //   cells ahead of the forward shock (outermost cell with p > 1e3 p_wind or Gamma > 1.05).
   // Its scale is r_out, so on wind-only tracks (inner face static at R0) it would keep ~4000
   // static cells per track; the paper's jet domain is a thin shell. So it applies to shocked
   // wind and to the zone within f_zone r of the outer edge (jet head, FS, the upstream it is
