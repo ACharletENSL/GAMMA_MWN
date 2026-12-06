@@ -28,7 +28,7 @@
   in [0.1, 3], x upfac (10) in the upn (10) cells ahead of the forward shock. The upstream
   cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
 
-  Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
+  Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_THMAX (0.2), GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
   GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
   in log10 t).
 */
@@ -55,7 +55,7 @@ static double A_w     = 5.e11*A_star;   // g/cm, rho_wind = A_w r^-2
 static double R0      = 1.e12;          // cm, shell inner edge at t0 = R0/c
 static double Theta0  = 5.e-5;          // shell p/(rho c^2) (cold)
 static double eta_w   = 1.e-5;          // wind  p/(rho c^2) (cold)
-static double th_max  = 0.2;            // rad, theta extent of the box
+static double th_max  = envDbl("GAMMA_THMAX", 0.2); // rad, theta extent of the box (GAMMA_NTH=1 GAMMA_THMAX=0.01: one jet track, i.e. 1D)
 
 // ---- grid and run ---------------------------------------------------------------------
 static int    Nsh     = envInt("GAMMA_NSH", 300);
