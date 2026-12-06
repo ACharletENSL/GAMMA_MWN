@@ -12,6 +12,7 @@
 #include "../array_tools.h"
 #include "../mpisetup.h"
 #include <algorithm>
+#include <vector>
 #include <iomanip>
 #include <sstream>
 #include <iostream>
@@ -608,13 +609,101 @@ void Grid::computeNeighbors(bool print){
 
 void Grid::regrid(){
 
-  #pragma omp parallel for 
+  // GAMMA_COHERENT_REGRID=1: tracks whose radial meshes still coincide regrid in lockstep (see
+  // regridCoherent). Off (default): the original per-track regrid, unchanged.
+  static const int coherent = getenv("GAMMA_COHERENT_REGRID") ? atoi(getenv("GAMMA_COHERENT_REGRID")) : 0;
+  if (coherent){ regridCoherent(); return; }
+
+  #pragma omp parallel for
   for (int j = jLbnd+1; j <= jRbnd-1; ++j){
     targetRegridVictims(j); // updating ismall and ibig
     for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){  // only active cells
       int action = checkCellForRegrid(j, i);
-      if (action != skip_){ 
-        applyRegrid(j, i, action); 
+      if (action != skip_){
+        applyRegrid(j, i, action);
+      }
+    }
+  }
+
+}
+
+
+// Lockstep regrid. Independent per-track regrids let a split/merge fire one step apart on two
+// tracks whose states differ by round-off; their radial faces then stay misaligned (median 0.43
+// cell in TopHatWind) and the theta fluxes between misaligned cells inside a Gamma ~ 100 layer
+// inject an uncorrelated per-track error (10-18% density scatter in the shocked wind vs ~5% in 1D).
+//  1. families: consecutive active tracks with the same ntrack and every face within
+//     GAMMA_COHERENT_TOL (1e-6) cell sizes of the family's FIRST track (no chaining);
+//  2. decide (parallel over tracks): checkCellForRegrid for every active cell of the pre-regrid mesh;
+//  3. consensus per family: split if any member splits, merge only if all members merge;
+//  4. apply (parallel over tracks): every member applies its family's list, walking the original
+//     cells with the index shift (+1 per split, -1 per merge; a merge into the RIGHT neighbour
+//     consumes the next original cell, whose decision is dropped). The merge side replicates
+//     merge()'s rule, so identical members stay identical.
+// One decision per original cell per iteration (the old loop re-evaluated a split cell's right
+// half and skipped the cell after a merge). Each track is written by one thread and the
+// reduction order is fixed: bit-identical across thread counts.
+void Grid::regridCoherent(){
+
+  static const double tol = getenv("GAMMA_COHERENT_TOL") ? atof(getenv("GAMMA_COHERENT_TOL")) : 1.e-6;
+  const int j0 = jLbnd+1, j1 = jRbnd-1;
+  const int nj = nde_nax[F1];
+  std::vector<int> head(nj, -1);
+  for (int j = j0; j <= j1; ++j){
+    head[j] = j;
+    if (j == j0) continue;
+    int h = head[j-1];
+    if (ntrack[j] != ntrack[h] or iLbnd[j] != iLbnd[h] or iRbnd[j] != iRbnd[h]) continue;
+    bool same = true;
+    for (int i = iLbnd[h]; i <= iRbnd[h]-1 and same; ++i){       // faces of the active cells
+      double dxr = fmin(Ctot[h][i].G.dx[MV], Ctot[h][i+1].G.dx[MV]);
+      if (fabs(Itot[j][i].x[MV] - Itot[h][i].x[MV]) > tol*dxr) same = false;
+    }
+    if (same) head[j] = h;
+  }
+
+  std::vector<std::vector<int> > act(nj), cons(nj);
+  #pragma omp parallel for schedule(static)
+  for (int j = j0; j <= j1; ++j){
+    int n = iRbnd[j] - iLbnd[j] - 1;
+    act[j].assign(n, skip_);
+    for (int k = 0; k < n; ++k){ act[j][k] = checkCellForRegrid(j, iLbnd[j]+1+k); }
+  }
+  #pragma omp parallel for schedule(static)
+  for (int j = j0; j <= j1; ++j){
+    if (head[j] != j) continue;                                    // one reduction per family
+    cons[j] = act[j];
+    for (int m = j+1; m <= j1 and head[m] == j; ++m){
+      for (size_t k = 0; k < cons[j].size(); ++k){
+        int a = cons[j][k], b = act[m][k];
+        if (a == split_ or b == split_) cons[j][k] = split_;
+        else if (a == merge_ and b == merge_) cons[j][k] = merge_;
+        else cons[j][k] = skip_;
+      }
+    }
+  }
+  #pragma omp parallel for schedule(static)
+  for (int j = j0; j <= j1; ++j){
+    const std::vector<int> &L = cons[head[j]];
+    targetRegridVictims(j);
+    int shift = 0;
+    for (size_t k = 0; k < L.size(); ++k){
+      int i = iLbnd[j] + 1 + (int) k + shift;
+      if (L[k] == split_){
+        int n0 = ntrack[j];
+        applyRegrid(j, i, split_);
+        shift += ntrack[j] - n0;
+      }
+      else if (L[k] == merge_){
+        // merge()'s side rule: left if the left neighbour is smaller (and i is not the first
+        // active cell) or i is the last active cell; else right
+        bool left = ((Ctot[j][i-1].G.dx[MV] < Ctot[j][i+1].G.dx[MV] and i != ngst) or i == nact[j]+ngst-1);
+        int n0 = ntrack[j];
+        applyRegrid(j, i, merge_);
+        if (ntrack[j] != n0){
+          shift -= 1;
+          if (!left) ++k;                                          // next original cell absorbed
+        }
       }
     }
   }

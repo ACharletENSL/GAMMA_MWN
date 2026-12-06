@@ -199,6 +199,63 @@ def series(run, n_front=N_FRONT):
     return s
 
 
+def track_coherence(run, th_core=None, every=1, R_list=(1e14, 3e14, 6e14)):
+    """Track-to-track numerical noise in the core (theta < th_core, default theta_j - 0.03).
+    Per dump: spread of the active cell counts, largest radial face offset between neighbouring
+    tracks in cell sizes (only when the counts agree), max relative density spread across tracks
+    (counts agreeing) and the first track whose count departs from track 0. At the radii R_list:
+    shocked-wind density residual against the self-similar solution (rs_selfsimilar), per track
+    and theta-averaged, with the adjacent-track correlation."""
+    import rs_selfsimilar as ss
+    th_core = thj - 0.03 if th_core is None else th_core
+    fs = dumps(run)
+    ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+    print(f'{run}: core tracks theta < {th_core:.3f}')
+    print('   t [s]    R [cm]   | cells/track  | max face offset/dx | max rho spread | first track to differ')
+    first_div = None
+    for k in range(0, len(fs), every):
+        d = load(fs[k]); t = ts[k]
+        core = sorted(j for j in d.j.unique() if d[d.j == j].y.iloc[0] < th_core)
+        E = {j: d[d.j == j].sort_values('x') for j in core}
+        na = np.array([len(E[j]) for j in core])
+        diff = [j for j in core if len(E[j]) != len(E[core[0]])]
+        if len(diff) == 0:
+            fa = np.array([np.r_[(E[j].x - E[j].dx/2).values, (E[j].x + E[j].dx/2).values[-1]] for j in core])
+            dxr = np.r_[E[core[0]].dx.values, E[core[0]].dx.values[-1]]
+            off = np.max(np.abs(np.diff(fa, axis=0))/dxr) if len(core) > 1 else 0.
+            rho = np.array([E[j].rho.values for j in core])
+            spr = np.max((rho.max(0) - rho.min(0))/rho.mean(0))
+            print(f'  {t:9.1f} {t*c:.2e} | {na.min():4d}        | {off:.2e}           | {spr:.2e}       | -')
+        else:
+            if first_div is None: first_div = (t, diff[0])
+            print(f'  {t:9.1f} {t*c:.2e} | {na.min():4d}-{na.max():<4d}   | (counts differ)    |                | j={diff[0]} ({len(diff)} of {len(core)})')
+    if first_div:
+        print(f'  first divergence: t = {first_div[0]:.1f} s (R = {first_div[0]*c:.2e} cm), track {first_div[1]}')
+    else:
+        print('  core tracks kept identical cell counts throughout')
+    sol = ss.solve_thick(G0, F_CONTRAST); sol['G4'] = G0
+    n4f = lambda r: (R0/c/r)**2
+    n1f = lambda r: A/(r*c)**2/rho0
+    for Rq in R_list:
+        k = np.argmin(abs(ts*c - Rq))
+        if abs(ts[k]*c/Rq - 1) > 0.3: continue
+        d = load(fs[k]); t = ts[k]
+        an = ss.profiles(sol, t, n4f, n1f, npt=2000); yy, rr, GG, pp = an['shocked wind']; o = np.argsort(yy)
+        core = sorted(j for j in d.j.unique() if d[d.j == j].y.iloc[0] < th_core)
+        yg = np.linspace(0.05, 0.36, 200); res = []; std = []
+        for j in core:
+            e = d[d.j == j].sort_values('x'); ej = e[e.ej]
+            if not len(ej): continue
+            xcd = (ej.x + ej.dx/2).max(); y = (e.x - xcd)*2*sol['GCD']**2/t
+            m = (y > 0.02) & (y < 0.39)
+            r_ = e.rho[m].values/np.interp(y[m], yy[o], rr[o]) - 1
+            std.append(np.std(r_)); res.append(np.interp(yg, y[m].values, r_))
+        R_ = np.array(res)
+        cadj = np.nanmean([np.corrcoef(R_[i], R_[i+1])[0, 1] for i in range(len(R_)-1)]) if len(R_) > 1 else np.nan
+        print(f'  R={t*c:.2e}: shocked-wind density residual std per track {np.mean(std):.3f} (min {np.min(std):.3f}, max {np.max(std):.3f}); '
+              f'theta-averaged {np.std(R_.mean(0)):.3f}; adjacent-track corr {cadj:+.2f}; {len(std)} tracks')
+
+
 def maps(run, figdir, nshow=4):
     fs = dumps(run)
     idx = np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))
@@ -302,5 +359,9 @@ def main(run, figdir):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'coherence':       # check_tophat.py coherence <run> [th_core] [every]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        track_coherence(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else None, int(sys.argv[4]) if len(sys.argv) > 4 else 1)
+        raise SystemExit
     run = sys.argv[1]
     main(run, sys.argv[2] if len(sys.argv) > 2 else os.path.join(run, 'figs'))
