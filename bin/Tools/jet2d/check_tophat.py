@@ -17,8 +17,11 @@ Per dump, on the axis track (j = 0):
   G3    rest-mass-weighted Gamma of the ejecta the RS has passed, minus the N_FRONT cells at
         the front (CHECK_NFRONT, default 2); after crossing, of ALL the ejecta.
   G2    rest-mass-weighted Gamma of the shocked wind
-Expected (thick shell in a wind, constant rho4'/rho1 = R_dec/Delta0 = 1.5e4): G3 ~ 96.5 flat
-until the RS crosses at R ~ 5.4e14 cm (1.8e4 ls); then Gamma ~ R^-1/2 (BM, k = 2).
+Expected (thick shell in a wind, constant n4/n1 = rho0 R0^2/A = 1.48e4): Gamma at the contact
+flat while the RS crosses: 96.5 if the shocked layers were uniform (planar), 107.1 with the
+shocked wind on the BM76 k = 2 profile (Granot 2012); then Gamma ~ R^-1/2 (BM, k = 2).
+Jumps use the Kumar & Granot (2003) adiabatic index (4 + 1/G_rel)/3. shock_profile() adds,
+per dump, the states behind the RS, at the CD and behind the FS with their RH residuals.
 Also: total energy (lab, minus rest mass) over the box vs the initial; spread across the
 core tracks (theta < theta_j - 0.03) of R_FS and G3; polar-ish maps of Gamma and log rho.
 """
@@ -38,9 +41,74 @@ D0 = c*T
 h0 = 2.5*Theta0 + np.sqrt(2.25*Theta0**2 + 1.)
 rho0 = Eiso/(4*np.pi*R0**2*D0*c**2*(G0**2*h0 - Theta0 - G0))
 R_dec = Eiso/(4*np.pi*A*c**2*G0**2)
-R_cross_an = 5.4e14
-G3_an = 96.5
+F_CONTRAST = rho0*R0**2/A          # comoving n4/n1, constant in r (both densities ~ r^-2)
 N_FRONT = int(os.environ.get('CHECK_NFRONT', 2))   # RS-front cells left out of Gamma_3 (see track_stats)
+
+
+# ---- analytic references ---------------------------------------------------------------------
+# Shock jumps with the Kumar & Granot (2003, eq 6) adiabatic index ghat = (4 + 1/G_rel)/3 for an
+# initially cold upstream (Rahaman+2024; = Uhm 2011 eqs 24-25 for the Mathews EOS):
+#   n_down/n_up = 4 G_rel,   p_down = (4/3)(G_rel^2 - 1) n_up m c^2.
+def G_rel(Ga, Gb):
+    return Ga*Gb*(1. - np.sqrt(1. - 1./Ga**2)*np.sqrt(1. - 1./Gb**2))
+
+
+def kg03_jump(Gr):
+    return 4.*Gr, 4./3.*(Gr**2 - 1.)
+
+
+def contact_gamma(f=F_CONTRAST, G4=G0, a=1.):
+    """Gamma at the contact from p(behind RS) = p(CD): f (G34^2 - 1) = a G^2 (wind side).
+    a = 1 with G^2 -> G^2 - 1: planar uniform shocked wind (Sari & Piran 1995);
+    a = 0.571: the shocked wind follows Blandford-McKee (1976) k = 2 with constant Gamma_CD,
+    p_CD = (4/3) a Gamma_CD^2 rho1 c^2 (Granot 2012, sec. 4.1, eqs 20-24)."""
+    from scipy.optimize import brentq
+    if a == 1.:
+        return brentq(lambda G: (G**2 - 1.) - f*(G_rel(G4, G)**2 - 1.), 1.0001, G4*(1 - 1e-9))
+    return brentq(lambda G: a*G**2 - f*(G_rel(G4, G)**2 - 1.), 1.0001, G4*(1 - 1e-9))
+
+
+def planar_crossing_radius(G3, G4=G0, D=D0):
+    """Sari & Piran (1995) eq 4 with the KG03 compression n3 = 4 G34 n4: lab time for the RS to
+    cross a shell of lab width D (no spreading), R = c t."""
+    b4, b3 = np.sqrt(1 - 1/G4**2), np.sqrt(1 - 1/G3**2)
+    n3n4 = 4.*G_rel(G4, G3)
+    t = D/(c*(b4 - b3))*(1. - G4/(G3*n3n4))
+    return c*t
+
+
+G3_an = contact_gamma()                       # planar: 96.5
+G_CD_BM = contact_gamma(a=0.571)              # BM76 shocked wind: 107.1
+R_cross_an = planar_crossing_radius(G3_an)
+BM_GCD_GFS, BM_PCD_PFS = 1.06, 0.645          # Granot 2012 eqs 20-24 (chi_CD = 1.77)
+
+
+def shock_profile(e, n_skip=2):
+    """Axis-track states on both sides of the RS, at the CD and behind the FS, with the KG03
+    Rankine-Hugoniot prediction at each shock. The FS is the steepest Gamma drop ahead of the
+    CD (the outermost 'hot' cell sits well ahead of it in the disturbed upstream)."""
+    e = e.sort_values('x').reset_index(drop=True)
+    ej = e[e.ej]
+    hotej = ej[ej.p/ej.rho > 100*Theta0]
+    if len(hotej) < n_skip + 3 or len(ej) == 0:
+        return {}
+    irs, icd = hotej.index.min(), ej.index.max()
+    w = e.loc[icd+1:]
+    if len(w) < 4:
+        return {}
+    jfs = w.index[np.argmax(-np.diff(np.r_[w.G.values, 1.0]))]
+    up4 = e.loc[max(irs-4, 0):irs-1]
+    rs = e.loc[irs+n_skip:irs+n_skip+2]; cdl = e.loc[icd-2:icd]; cdr = e.loc[icd+1:icd+3]
+    fs = e.loc[max(jfs-3, icd+1):jfs-1]
+    n1 = A/(e.x[jfs]*c)**2/rho0
+    G4u, n4u = up4.G.mean(), up4.rho.mean()
+    n3p, p3p = kg03_jump(G_rel(G4u, rs.G.mean()))
+    n2p, p2p = kg03_jump(fs.G.mean())
+    return dict(G_RS=rs.G.mean(), p_RS=rs.p.mean(), G_CD=0.5*(cdl.G.mean() + cdr.G.mean()),
+                p_CD=0.5*(cdl.p.mean() + cdr.p.mean()), G_FS=fs.G.mean(), p_FS=fs.p.mean(),
+                RH_RS_p=rs.p.mean()/(p3p*n4u) - 1., RH_RS_n=rs.rho.mean()/(n3p*n4u) - 1.,
+                RH_FS_p=fs.p.mean()/(p2p*n1) - 1., RH_FS_n=fs.rho.mean()/(n2p*n1) - 1.,
+                f_meas=n4u/(A/(e.x[irs]*c)**2/rho0), w_FS=(e.x[jfs] - e.x[icd]))
 
 
 def dumps(run):
@@ -115,7 +183,8 @@ def series(run, n_front=N_FRONT):
         core = [track_stats(e, n_front) for j, e in d.groupby('j') if e.y.iloc[0] < thj - 0.03]
         cs = pd.DataFrame(core)
         E = (d.tau*d.dV).sum()*rho0*c**2*c**3
-        rows.append(dict(t=t, **a, E=E, ncell=len(d),
+        sp = {f'sp_{k}': v for k, v in shock_profile(d[d.j == 0]).items()}
+        rows.append(dict(t=t, **a, **sp, E=E, ncell=len(d),
                          core_dRFS=(cs.R_FS.max() - cs.R_FS.min())/a['R_FS'] if len(cs) else np.nan,
                          core_dGej=(cs.Gej.max() - cs.Gej.min())/np.nanmean(cs.Gej) if len(cs) and cs.Gej.notna().any() else np.nan))
     s = pd.DataFrame(rows)
@@ -176,7 +245,15 @@ def main(run, figdir):
         if len(pre):
             print(f'while crossing (20-80% unshocked): Gamma at the contact median {pre.G_CD.median():.1f} '
                   f'(range {pre.G_CD.min():.1f}-{pre.G_CD.max():.1f}); G3 {pre.G3.median():.1f}, G2 {pre.G2.median():.1f} '
-                  f'(planar jump: {G3_an} with gamma-hat 4/3, 87.1 with Taub-Mathews)')
+                  f'| planar (KG03 jumps) {G3_an:.1f}, BM76 shocked wind (Granot 2012) {G_CD_BM:.1f}')
+            q = pre.dropna(subset=['sp_p_RS'])
+            if len(q):
+                med = lambda x: np.nanmedian(x)
+                print(f'  structure (3-cell means): Gamma behind RS / CD / behind FS = {med(q.sp_G_RS):.1f} / {med(q.sp_G_CD):.1f} / {med(q.sp_G_FS):.1f}; '
+                      f'p_CD/p_RS = {med(q.sp_p_CD/q.sp_p_RS):.3f}, p_FS/p_RS = {med(q.sp_p_FS/q.sp_p_RS):.3f}')
+                print(f'  vs BM76 shocked wind: Gamma_CD/Gamma_FS = {med(q.sp_G_CD/q.sp_G_FS):.3f} (1.06), p_CD/p_FS = {med(q.sp_p_CD/q.sp_p_FS):.3f} ({BM_PCD_PFS})')
+                print(f'  Rankine-Hugoniot (KG03) residuals, median: RS p {med(q.sp_RH_RS_p):+.3f} n {med(q.sp_RH_RS_n):+.3f}; '
+                      f'FS p {med(q.sp_RH_FS_p):+.3f} n {med(q.sp_RH_FS_n):+.3f}; f measured {med(q.sp_f_meas):.4g} (setup {F_CONTRAST:.4g})')
         post = s[s.R_FS_cm > 1.5*Rc]
         if len(post) > 3:
             sl = np.polyfit(np.log(post.R_FS_cm), np.log(post.Gmax), 1)[0]
@@ -188,13 +265,14 @@ def main(run, figdir):
         print(f'RS has not crossed by the last dump (f_un = {s.f_un.iloc[-1]:.3f} at R_FS = {s.R_FS_cm.iloc[-1]:.3e} cm)')
     print(f'core tracks (theta < {thj-0.03:.2f}): max spread of R_FS {np.nanmax(s.core_dRFS):.2e}, of the ejecta Gamma {np.nanmax(s.core_dGej):.2e}')
 
-    fig, ax = plt.subplots(1, 3, figsize=(13, 3.6))
+    fig, ax = plt.subplots(1, 4, figsize=(17, 3.6))
     ax[0].loglog(s.R_FS_cm, s.Gmax, label=r'max $\Gamma$ (axis)')
     ax[0].loglog(s.R_FS_cm, s.G3, label=r'$\Gamma_3$ (shocked ejecta; all ejecta once crossed)')
     ax[0].loglog(s.R_FS_cm, s.G2, label=r'$\Gamma_2$ (shocked wind)')
     pre = ~s.crossed
     ax[0].loglog(s.R_FS_cm[pre], s.G_CD[pre], 'k--', lw=0.9, label=r'$\Gamma$ at the contact')
     ax[0].axhline(G3_an, c='k', ls=':', lw=0.8)
+    ax[0].axhline(G_CD_BM, c='C4', ls=':', lw=0.8)
     ax[0].axvline(R_cross_an, c='k', ls='--', lw=0.8)
     rr = np.logspace(np.log10(R_cross_an), np.log10(s.R_FS_cm.max()), 20)
     ax[0].loglog(rr, G3_an*(rr/R_cross_an)**-0.5, 'k-', lw=0.6, label=r'$\propto R^{-1/2}$')
@@ -207,6 +285,16 @@ def main(run, figdir):
     ax[1].set_xlabel(r'$R_{FS}$ [cm]'); ax[1].set_ylabel('unshocked ejecta fraction (axis)')
     ax[2].semilogx(s.t, s.E/s.E.iloc[0] - 1)
     ax[2].set_xlabel('t [s]'); ax[2].set_ylabel(r'$E/E_0 - 1$ (box)')
+    q = s[~s.crossed].dropna(subset=['sp_p_RS'])
+    if len(q):
+        ax[3].semilogx(q.R_FS_cm, q.sp_p_CD/q.sp_p_RS, label=r'$p_{CD}/p_{RS}$')
+        ax[3].semilogx(q.R_FS_cm, q.sp_p_FS/q.sp_p_RS, label=r'$p_{FS}/p_{RS}$')
+        ax[3].semilogx(q.R_FS_cm, q.sp_p_CD/q.sp_p_FS, label=r'$p_{CD}/p_{FS}$')
+        ax[3].semilogx(q.R_FS_cm, q.sp_G_CD/q.sp_G_FS, label=r'$\Gamma_{CD}/\Gamma_{FS}$')
+        ax[3].axhline(BM_PCD_PFS, c='C2', ls=':', lw=0.8); ax[3].axhline(BM_GCD_GFS, c='C3', ls=':', lw=0.8)
+        ax[3].axhline(1., c='k', lw=0.5)
+        ax[3].set_xlabel(r'$R_{FS}$ [cm]'); ax[3].set_ylabel('shocked-region structure (axis)')
+        ax[3].legend(frameon=False, fontsize=7)
     fig.tight_layout(); fig.savefig(os.path.join(figdir, 'tophat_axis.png'), dpi=150)
     maps(run, figdir)
     s.to_csv(os.path.join(figdir, 'tophat_series.csv'), index=False)
