@@ -77,6 +77,15 @@ def track_stats(e, n_front=N_FRONT):
     M = m.sum()
     out['R_CD'] = (ej.x + ej.dx/2).max() if len(ej) else np.nan
     out['Gej'] = np.average(ej.G, weights=m) if M > 0 else np.nan
+    # Gamma at the contact: mean of the outermost ejecta cell and the next (wind) cell. The
+    # shocked layers are not uniform (Gamma falls from ~115 behind the RS to ~107 at the CD, and
+    # the hot wind ramps down to ~1 ahead), so Gamma_3 and Gamma_2 as mass averages differ by ~9%
+    # while Gamma is continuous across the CD; this is the value the jump conditions predict.
+    if len(ej):
+        icd = e.index.get_loc(ej.index[-1])
+        out['G_CD'] = e.G.iloc[icd:icd+2].mean() if icd + 1 < len(e) else np.nan
+    else:
+        out['G_CD'] = np.nan
     hotej = ej[ej.p/ej.rho > 100*Theta0]
     if len(hotej) and M > 0:
         xf = hotej.x.min()                                  # centre of the RS front cell
@@ -153,7 +162,7 @@ def main(run, figdir):
     s = series(run)
     s['R_FS_cm'] = s.R_FS*c
     with pd.option_context('display.width', 220, 'display.max_columns', 30):
-        cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dGej']
+        cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G_CD', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dGej']
         print(s[cols].iloc[::max(1, len(s)//20)].to_string(index=False, float_format=lambda v: f'{v:.4g}'))
     print(f'\nR_dec (thin) = {R_dec:.3e} cm; analytic: G3 = {G3_an}, R_cross = {R_cross_an:.2e} cm')
     print(f'energy: E(t0) = {s.E.iloc[0]:.4e} erg (true, not iso: Eiso(1-cos th_j)/2 = {Eiso*(1-np.cos(thj))/2:.4e});'
@@ -165,7 +174,9 @@ def main(run, figdir):
               f'({Rc/R_cross_an:.2f} x analytic)')
         pre = s[(s.f_un > 0.2) & (s.f_un < 0.8)]
         if len(pre):
-            print(f'G3 while crossing (20-80% unshocked): median {pre.G3.median():.1f}, range {pre.G3.min():.1f}-{pre.G3.max():.1f} (analytic {G3_an})')
+            print(f'while crossing (20-80% unshocked): Gamma at the contact median {pre.G_CD.median():.1f} '
+                  f'(range {pre.G_CD.min():.1f}-{pre.G_CD.max():.1f}); G3 {pre.G3.median():.1f}, G2 {pre.G2.median():.1f} '
+                  f'(planar jump: {G3_an} with gamma-hat 4/3, 87.1 with Taub-Mathews)')
         post = s[s.R_FS_cm > 1.5*Rc]
         if len(post) > 3:
             sl = np.polyfit(np.log(post.R_FS_cm), np.log(post.Gmax), 1)[0]
@@ -181,6 +192,8 @@ def main(run, figdir):
     ax[0].loglog(s.R_FS_cm, s.Gmax, label=r'max $\Gamma$ (axis)')
     ax[0].loglog(s.R_FS_cm, s.G3, label=r'$\Gamma_3$ (shocked ejecta; all ejecta once crossed)')
     ax[0].loglog(s.R_FS_cm, s.G2, label=r'$\Gamma_2$ (shocked wind)')
+    pre = ~s.crossed
+    ax[0].loglog(s.R_FS_cm[pre], s.G_CD[pre], 'k--', lw=0.9, label=r'$\Gamma$ at the contact')
     ax[0].axhline(G3_an, c='k', ls=':', lw=0.8)
     ax[0].axvline(R_cross_an, c='k', ls='--', lw=0.8)
     rr = np.logspace(np.log10(R_cross_an), np.log10(s.R_FS_cm.max()), 20)
