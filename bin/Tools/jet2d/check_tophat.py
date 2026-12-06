@@ -11,9 +11,12 @@ p in rho0' c^2.
 Per dump, on the axis track (j = 0):
   R_FS  outer edge of the outermost shocked cell (p > 1e3 eta rho_w c^2 or Gamma > 1.05)
   R_CD  outer edge of the outermost ejecta cell (tracer > 0.5)
-  R_RS  inner edge of the innermost SHOCKED ejecta cell (p/rho > 100 Theta0); none once crossed
-  f_un  unshocked fraction of the ejecta rest mass on the axis track
-  G3    rest-mass-weighted Gamma of the shocked ejecta, G2 that of the shocked wind
+  R_RS  inner edge of the RS front cell (innermost ejecta cell with p/rho > 100 Theta0)
+  f_un  unshocked fraction of the ejecta rest mass on the axis (inside the RS front; half the
+        front cell), kept monotonic: 0 once crossed
+  G3    rest-mass-weighted Gamma of the ejecta the RS has passed, minus the N_FRONT cells at
+        the front (CHECK_NFRONT, default 2); after crossing, of ALL the ejecta.
+  G2    rest-mass-weighted Gamma of the shocked wind
 Expected (thick shell in a wind, constant rho4'/rho1 = R_dec/Delta0 = 1.5e4): G3 ~ 96.5 flat
 until the RS crosses at R ~ 5.4e14 cm (1.8e4 ls); then Gamma ~ R^-1/2 (BM, k = 2).
 Also: total energy (lab, minus rest mass) over the box vs the initial; spread across the
@@ -37,6 +40,7 @@ rho0 = Eiso/(4*np.pi*R0**2*D0*c**2*(G0**2*h0 - Theta0 - G0))
 R_dec = Eiso/(4*np.pi*A*c**2*G0**2)
 R_cross_an = 5.4e14
 G3_an = 96.5
+N_FRONT = int(os.environ.get('CHECK_NFRONT', 2))   # RS-front cells left out of Gamma_3 (see track_stats)
 
 
 def dumps(run):
@@ -57,37 +61,64 @@ def load(f):
     return d
 
 
-def track_stats(e):
+def track_stats(e, n_front=N_FRONT):
+    """One track. The reverse-shock front is the innermost ejecta cell hotter than 100 Theta0.
+    Ejecta OUTSIDE it have been shocked whatever their present temperature (they cool
+    adiabatically: a temperature cut drops them again, which made Gamma_3 jump around 6e15 cm).
+    The n_front innermost of them are excluded from Gamma_3: a cell the RS is still crossing
+    averages shocked (~100) and unshocked (200) flow, and counting it raised Gamma_3 by a tooth
+    each time the RS entered a new cell (spacing R_cross/N_sh, ~25% at first)."""
     e = e.sort_values('x')
     out = dict(n=len(e))
     hot = e[e.hot]
     out['R_FS'] = (hot.x + hot.dx/2).max() if len(hot) else np.nan
     ej = e[e.ej]
+    m = ej.D*ej.dV
+    M = m.sum()
     out['R_CD'] = (ej.x + ej.dx/2).max() if len(ej) else np.nan
-    sh = e[e.shej]
-    out['R_RS'] = (sh.x - sh.dx/2).min() if len(sh) else np.nan
-    M = (ej.D*ej.dV).sum()
-    out['f_un'] = 1. - (sh.D*sh.dV).sum()/M if M > 0 else np.nan
-    out['G3'] = np.average(sh.G, weights=sh.D*sh.dV) if len(sh) else np.nan
+    out['Gej'] = np.average(ej.G, weights=m) if M > 0 else np.nan
+    hotej = ej[ej.p/ej.rho > 100*Theta0]
+    if len(hotej) and M > 0:
+        xf = hotej.x.min()                                  # centre of the RS front cell
+        front = ej[ej.x == xf]
+        out['R_RS'] = (front.x - front.dx/2).iloc[0]
+        un = ej.x < xf
+        out['f_un'] = (m[un].sum() + 0.5*m[ej.x == xf].sum())/M
+        behind = ej[ej.x > xf]                              # passed by the RS
+        sh = behind.iloc[max(n_front - 1, 0):] if n_front > 0 else ej[ej.x >= xf]
+        out['G3'] = np.average(sh.G, weights=sh.D*sh.dV) if len(sh) else np.nan
+    else:
+        out['R_RS'] = np.nan
+        out['f_un'] = 1. if M > 0 else np.nan
+        out['G3'] = np.nan
     sw = e[e.hot & ~e.ej]
     out['G2'] = np.average(sw.G, weights=sw.D*sw.dV) if len(sw) else np.nan
     out['Gmax'] = e.G.max()
     return out
 
 
-def series(run):
+def series(run, n_front=N_FRONT):
     rows = []
     for f in dumps(run):
         d = load(f)
         t = d.t.iloc[0]
-        a = track_stats(d[d.j == 0])
-        core = [track_stats(e) for j, e in d.groupby('j') if e.y.iloc[0] < thj - 0.03]
+        a = track_stats(d[d.j == 0], n_front)
+        core = [track_stats(e, n_front) for j, e in d.groupby('j') if e.y.iloc[0] < thj - 0.03]
         cs = pd.DataFrame(core)
         E = (d.tau*d.dV).sum()*rho0*c**2*c**3
         rows.append(dict(t=t, **a, E=E, ncell=len(d),
                          core_dRFS=(cs.R_FS.max() - cs.R_FS.min())/a['R_FS'] if len(cs) else np.nan,
-                         core_dG3=(cs.G3.max() - cs.G3.min())/np.nanmean(cs.G3) if len(cs) and cs.G3.notna().any() else np.nan))
-    return pd.DataFrame(rows)
+                         core_dGej=(cs.Gej.max() - cs.Gej.min())/np.nanmean(cs.Gej) if len(cs) and cs.Gej.notna().any() else np.nan))
+    s = pd.DataFrame(rows)
+    # crossing is irreversible: once the axis ejecta have all been passed by the RS they stay
+    # shocked (the front detection is meaningless afterwards, the gas having cooled), and from
+    # then on Gamma_3 is the rest-mass-weighted Gamma of ALL the ejecta
+    s['f_un_raw'] = s.f_un
+    s['f_un'] = s.f_un.cummin()
+    s['crossed'] = s.f_un < 0.01
+    s['G3_pre'] = s.G3
+    s.loc[s.crossed, 'G3'] = s.Gej[s.crossed]
+    return s
 
 
 def maps(run, figdir, nshow=4):
@@ -122,12 +153,12 @@ def main(run, figdir):
     s = series(run)
     s['R_FS_cm'] = s.R_FS*c
     with pd.option_context('display.width', 220, 'display.max_columns', 30):
-        cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dG3']
+        cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dGej']
         print(s[cols].iloc[::max(1, len(s)//20)].to_string(index=False, float_format=lambda v: f'{v:.4g}'))
     print(f'\nR_dec (thin) = {R_dec:.3e} cm; analytic: G3 = {G3_an}, R_cross = {R_cross_an:.2e} cm')
     print(f'energy: E(t0) = {s.E.iloc[0]:.4e} erg (true, not iso: Eiso(1-cos th_j)/2 = {Eiso*(1-np.cos(thj))/2:.4e});'
           f' max |E/E0 - 1| = {np.max(np.abs(s.E/s.E.iloc[0] - 1)):.2e}')
-    cr = s[s.f_un < 0.01]
+    cr = s[s.crossed]
     if len(cr):
         tc, Rc = cr.t.iloc[0], cr.R_FS_cm.iloc[0]
         print(f'RS crossing (axis, unshocked ejecta < 1%): t = {tc:.4e} s, R_FS = {Rc:.3e} cm '
@@ -144,11 +175,11 @@ def main(run, figdir):
                   f'dlnG2/dlnR = {sl2:.3f}, dlnGmax/dlnR = {sl:.3f} (BM wind: -0.5)')
     else:
         print(f'RS has not crossed by the last dump (f_un = {s.f_un.iloc[-1]:.3f} at R_FS = {s.R_FS_cm.iloc[-1]:.3e} cm)')
-    print(f'core tracks (theta < {thj-0.03:.2f}): max spread of R_FS {np.nanmax(s.core_dRFS):.2e}, of G3 {np.nanmax(s.core_dG3):.2e}')
+    print(f'core tracks (theta < {thj-0.03:.2f}): max spread of R_FS {np.nanmax(s.core_dRFS):.2e}, of the ejecta Gamma {np.nanmax(s.core_dGej):.2e}')
 
     fig, ax = plt.subplots(1, 3, figsize=(13, 3.6))
     ax[0].loglog(s.R_FS_cm, s.Gmax, label=r'max $\Gamma$ (axis)')
-    ax[0].loglog(s.R_FS_cm, s.G3, label=r'$\Gamma_3$ (shocked ejecta)')
+    ax[0].loglog(s.R_FS_cm, s.G3, label=r'$\Gamma_3$ (shocked ejecta; all ejecta once crossed)')
     ax[0].loglog(s.R_FS_cm, s.G2, label=r'$\Gamma_2$ (shocked wind)')
     ax[0].axhline(G3_an, c='k', ls=':', lw=0.8)
     ax[0].axvline(R_cross_an, c='k', ls='--', lw=0.8)
@@ -157,6 +188,9 @@ def main(run, figdir):
     ax[0].set_xlabel(r'$R_{FS}$ [cm]'); ax[0].set_ylabel(r'$\Gamma$'); ax[0].legend(frameon=False, fontsize=7)
     ax[1].semilogx(s.R_FS_cm, s.f_un)
     ax[1].axvline(R_cross_an, c='k', ls='--', lw=0.8)
+    if s.crossed.any():
+        Rc_sim = s.R_FS_cm[s.crossed].iloc[0]
+        for a_ in ax[:2]: a_.axvline(Rc_sim, c='C3', ls='-', lw=0.8, alpha=0.6)
     ax[1].set_xlabel(r'$R_{FS}$ [cm]'); ax[1].set_ylabel('unshocked ejecta fraction (axis)')
     ax[2].semilogx(s.t, s.E/s.E.iloc[0] - 1)
     ax[2].set_xlabel('t [s]'); ax[2].set_ylabel(r'$E/E_0 - 1$ (box)')
