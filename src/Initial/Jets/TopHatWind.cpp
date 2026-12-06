@@ -189,14 +189,19 @@ void Grid::userKinematics(int it, double t){
   UNUSED(t);
 
   // outer face (and its ghost face) of every track pushed at vOut; inner face (and its ghost
-  // face) of every track at the axis track's Lagrangian tail speed, so all tracks share
-  // r_in(t) and r_out(t) and their radial domains overlap exactly. (With the wind tracks'
-  // inner face left at R0 they extended below the jet tracks' tail and met their ghosts.)
-  // Wind swept by the inner face leaves through it (outflow ghosts); cells shrinking there
-  // merge at ~f_wc r/2. All other faces keep the contact speed. Single MPI rank assumed
-  // (the axis track is local). Interface::lfac is never read.
+  // face) of every track at the FLUID velocity of the axis track's first active cell, so all
+  // tracks share r_in(t) and r_out(t) and their radial domains overlap exactly. (With the wind
+  // tracks' inner face left at R0 they extended below the jet tracks' tail and met their
+  // ghosts.) Not the face's contact speed: against the ~vacuum inner ghosts that is the
+  // backward vacuum front of the hot tail, ~-c in the lab -- the domain then stretched back
+  // to r ~ 900 ls by t ~ 9e4 s, filled with rho ~ 1e-26 cells, saturated nmax and crashed
+  // cons2prim (jet11). Material slower than the face leaves through it. Wind swept by the
+  // face leaves too; cells shrinking there merge at ~f_wc r/2. All other faces keep the
+  // contact speed. Single MPI rank assumed (the axis track is local). Interface::lfac is
+  // never read.
   int ja = jLbnd+1;
-  double vIn = Itot[ja][iLbnd[ja]].v;
+  double u1  = Ctot[ja][iLbnd[ja]+1].S.prim[UU1];
+  double vIn = u1/sqrt(1. + u1*u1);
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int n = 0; n < ngst; ++n){
       Itot[j][ntrack[j]-2-n].v = vOut;
