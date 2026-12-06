@@ -185,7 +185,106 @@ def ns06_case(n, k=2., ghat=5/3):
     return dict(m=m, q=q, xi_c=r3['xi_c'], F_c=r3['F_c'], G_c=r3['G_c'], f_c=r2['f_c'], g_c=r2['g_c'])
 
 
+# ------------------------------------------------------------------------------- profiles
+def profiles(sol, t, n4_of_r, n1_of_r, npt=400):
+    """Analytic radial profiles at lab time t (units of the caller: lengths and t in light-seconds
+    with c = 1, densities via n4_of_r / n1_of_r, pressure in the same density units x c^2).
+    Position: y = (r - r_CD) 2 Gamma_CD^2 / t (similarity coordinate, CD at 0, shell at y < 0).
+    Returns dict region -> (y, rho_comoving, Gamma, p)."""
+    G4, GRS, GFS, GCD = sol['G4'], sol['GRS'], sol['GFS'], sol['GCD']
+    R3, R2 = sol['R3'], sol['R2']
+    r = t                                             # all shocked radii ~ c t (leading order)
+    n4, n1 = n4_of_r(r), n1_of_r(r)
+    out = {}
+    # region 3: xi from 1 (RS) to xi_c (CD)
+    xi = np.linspace(1., R3['xi_c'], npt)
+    lF, lG, lH = R3['sol'].sol(xi)
+    F, G, H = np.exp(lF), np.exp(lG), np.exp(lH)
+    gam = sol['G3']*np.sqrt(G)
+    P = sol['P3n4']*n4*F
+    rhop = sol['n3n4']*n4*sol['G3']*H                 # fixed-frame rho' at the RS = n3 gamma3
+    y3 = (GCD**2/GRS**2)*(R3['xi_c'] - xi)            # 2 G_CD^2 (xi_c - xi)/(1 + 2 G_RS^2)
+    out['shocked ejecta'] = (y3, rhop/gam, gam, P)
+    # region 2: chi from chi_c (CD) to 1 (FS)
+    chi = np.linspace(R2['chi_c'], 1., npt)
+    lf, lg, lh = R2['sol'].sol(chi)
+    f, g, h = np.exp(lf), np.exp(lg), np.exp(lh)
+    gam2 = GFS*np.sqrt(g/2)
+    out['shocked wind'] = ((GCD**2/GFS**2)*(R2['chi_c'] - chi), 2*n1*GFS**2*h/gam2, gam2, 2/3*n1*GFS**2*f)
+    yRS, yFS = out['shocked ejecta'][0][0], out['shocked wind'][0][-1]
+    out['shell'] = (np.array([yRS - 3*abs(yRS), yRS]), np.full(2, n4), np.full(2, G4), np.full(2, np.nan))
+    out['wind'] = (np.array([yFS, yFS + 3*abs(yRS)]), np.full(2, n1), np.ones(2), np.full(2, np.nan))
+    return out
+
+
+def snapshots(run, figdir, R_list=(1e14, 3e14, 6e14)):
+    """Analytic (lines) vs simulation (points) on the axis track of a TopHatWind run: comoving
+    density, Gamma and pressure across shell -> RS -> shocked ejecta -> CD -> shocked wind -> FS
+    -> wind, in y = (r - r_CD) 2 Gamma_CD^2/t. Planar uniform layers dashed. Prints residuals
+    (simulation/analytic - 1) behind the RS, at the CD and behind the FS."""
+    import os, sys
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_tophat as ct
+    os.makedirs(figdir, exist_ok=True)
+    sol = solve_thick(ct.G0, ct.F_CONTRAST); sol['G4'] = ct.G0
+    pl = solve_thick(ct.G0, ct.F_CONTRAST, uniform=True)
+    R0l = ct.R0/ct.c
+    n4_of_r = lambda r: (R0l/r)**2                   # rho0 units, r in light-seconds
+    n1_of_r = lambda r: ct.A/(r*ct.c)**2/ct.rho0
+    fs = ct.dumps(run)
+    ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+    fig, ax = plt.subplots(3, len(R_list), figsize=(4.2*len(R_list), 9), squeeze=False)
+    print(f'{run}: self-similar Gamma_CD = {sol["GCD"]:.2f}, behind RS {sol["G3"]:.2f}, Gamma_FS(shock) = {sol["GFS"]:.2f}; planar {pl["G3"]:.2f}')
+    for k, Rq in enumerate(R_list):
+        i = np.argmin(abs(ts*ct.c - Rq)); d = ct.load(fs[i]); t = ts[i]
+        e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
+        ej = e[e.ej]; xcd = (ej.x + ej.dx/2).max()
+        y_sim = (e.x - xcd)*2*sol['GCD']**2/t
+        an = profiles(sol, t, n4_of_r, n1_of_r)
+        # planar: uniform layers between RS and FS moving at the planar speeds
+        b = lambda G: np.sqrt(1 - 1/G**2)
+        yRSp = (b(pl['GRS']) - b(pl['G3']))*2*sol['GCD']**2
+        yFSp = (np.sqrt(1 - 0.5/pl['G3']**2) - b(pl['G3']))*2*sol['GCD']**2   # Gamma_FS^2 = 2 G3^2
+        n4, n1 = n4_of_r(t), n1_of_r(t)
+        planar = dict(rho=((yRSp, 0), 4*pl['G34']*n4, (0, yFSp), 4*pl['G3']*n1),
+                      G=((yRSp, 0), pl['G3'], (0, yFSp), pl['G3']),
+                      p=((yRSp, 0), pl['P3n4']*n4, (0, yFSp), 4/3*(pl['G3']**2 - 1)*n1))
+        win = (y_sim > 1.6*an['shocked ejecta'][0][0]) & (y_sim < 3*an['shocked wind'][0][-1])
+        for row, (key, col, lab) in enumerate((('rho', 'rho', r"comoving $\rho/\rho_0'$"), ('G', 'G', r'$\Gamma$'), ('p', 'p', r"$p/\rho_0' c^2$"))):
+            a_ = ax[row, k]
+            a_.plot(y_sim[win], e[col][win], 'o', ms=2.5, c='0.3', label='simulation (axis)')
+            for reg, (yy, rho, G, p) in an.items():
+                v = dict(rho=rho, G=G, p=p)[key]
+                a_.plot(yy, v, '-', lw=1.3, c=dict(shell='C0', wind='C0').get(reg, 'C3'),
+                        label='self-similar' if reg == 'shocked ejecta' else None)
+            ya, va, yb, vb = planar[key]
+            a_.plot(ya, [va, va], 'k--', lw=0.8, label='planar uniform' if row == 0 else None)
+            a_.plot(yb, [vb, vb], 'k--', lw=0.8)
+            a_.axvline(0, c='0.6', lw=0.5)
+            a_.set_yscale('log'); a_.set_ylabel(lab)
+            a_.set_xlabel(r'$(r - r_{CD})\,2\Gamma_{CD}^2/t$')
+        ax[0, k].set_title(f't = {t:.3g} s, R = {t*ct.c:.2e} cm', fontsize=9)
+        # residuals at RS (downstream), CD, FS (downstream)
+        sp = ct.shock_profile(e.assign(ej=e.trac > 0.5))
+        if sp:
+            a3, a2 = an['shocked ejecta'], an['shocked wind']
+            print(f'  R={t*ct.c:.2e}: sim/analytic - 1: Gamma RS {sp["G_RS"]/a3[2][0]-1:+.3f}, CD {sp["G_CD"]/a3[2][-1]-1:+.3f}, FS {sp["G_FS"]/a2[2][-1]-1:+.3f}; '
+                  f'p RS {sp["p_RS"]/a3[3][0]-1:+.3f}, CD {sp["p_CD"]/a3[3][-1]-1:+.3f}, FS {sp["p_FS"]/a2[3][-1]-1:+.3f}; '
+                  f'widths: RS-CD sim {(xcd - e.x[e.index[e.ej & (e.p/e.rho > 100*ct.Theta0)].min()])*2*sol["GCD"]**2/t:.3f} vs {-a3[0][0]:.3f}, '
+                  f'CD-FS sim {sp["w_FS"]*2*sol["GCD"]**2/t:.3f} vs {a2[0][-1]:.3f}')
+    ax[0, 0].legend(frameon=False, fontsize=7)
+    fig.tight_layout(); fn = os.path.join(figdir, 'selfsimilar_snapshots.png'); fig.savefig(fn, dpi=150)
+    print('figure:', os.path.abspath(fn))
+
+
 if __name__ == '__main__':
+    import sys as _sys
+    if len(_sys.argv) > 2 and _sys.argv[1] == 'snap':
+        snapshots(_sys.argv[2], _sys.argv[3] if len(_sys.argv) > 3 else 'figs_selfsimilar')
+        raise SystemExit
     print('== NS06 validation (their sec. 4: (xi_c ; f_c, g_c, F_c, G_c))')
     for n, ref in ((1.1, (0.95, 0.18, 0.47, 2.1, 0.98)), (2.6, (0.97, 0.32, 0.70, 2.0, 0.98))):
         r = ns06_case(n)
