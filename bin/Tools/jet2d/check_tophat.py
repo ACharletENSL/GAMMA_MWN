@@ -199,43 +199,99 @@ def series(run, n_front=N_FRONT):
     return s
 
 
+def _noise_dump(e, t, sol):
+    """Scatter of one track's dump (e: that track's cells, t: lab time) about the self-similar
+    solution, quadratic trend in the similarity coordinate removed. Returns a dict (see noise_1d)."""
+    import rs_selfsimilar as ss
+    n4f = lambda r: (R0/c/r)**2
+    n1f = lambda r: A/(r*c)**2/rho0
+    e = e.sort_values('x').reset_index(drop=True)
+    ej = e[e.ej]; xcd = (ej.x + ej.dx/2).max()
+    y = (e.x - xcd)*2*sol['GCD']**2/t
+    an = ss.profiles(sol, t, n4f, n1f, npt=3000)
+    row = {}
+    for reg, key, lo, hi in (('ej', 'shocked ejecta', an['shocked ejecta'][0][0]*0.85, -0.01),
+                             ('w', 'shocked wind', 0.01, an['shocked wind'][0][-1]*0.92)):
+        yy, rr, GG, pp = an[key]; o = np.argsort(yy)
+        m = ((y > lo) & (y < hi)).values
+        if m.sum() < 6: continue
+        ym = y[m].values
+        for q, a in (('rho', rr), ('p', pp), ('G', GG)):
+            v = e[q].values[m]/np.interp(ym, yy[o], a[o]) - 1
+            if reg == 'w' and q == 'p':
+                row['w_pbias_FS'] = np.mean(np.array_split(v, 3)[2])     # smooth offset next to the FS
+            v = v - np.polyval(np.polyfit(ym, v, 2), ym)
+            row[f'{reg}_{q}'] = np.std(v)
+            if reg == 'w' and q == 'rho':
+                th = np.array_split(v, 3)
+                row['w_rho_CD'], row['w_rho_mid'], row['w_rho_FS'] = (np.std(x) for x in th)
+        row[f'{reg}_n'] = int(m.sum())
+        row[f'{reg}_dxspread'] = np.std(e.dx.values[m]/np.median(e.dx.values[m]))
+    return row
+
+
+def _sol():
+    import rs_selfsimilar as ss
+    sol = ss.solve_thick(G0, F_CONTRAST); sol['G4'] = G0
+    return sol
+
+
 def noise_1d(run, R_list=(1e13, 1e14, 3e14, 6e14), track=None):
     """Cell-to-cell noise on one track (default: the first) against the self-similar solution:
     residual sim/analytic - 1 in the shocked wind and shocked ejecta, minus a quadratic trend in the
     similarity coordinate (so the number measures scatter, not a smooth offset). Also the scatter in
     thirds of the shocked wind (CD -> FS) and the spread of cell sizes there. Returns a dict per R."""
-    import rs_selfsimilar as ss
-    sol = ss.solve_thick(G0, F_CONTRAST); sol['G4'] = G0
-    n4f = lambda r: (R0/c/r)**2
-    n1f = lambda r: A/(r*c)**2/rho0
+    sol = _sol()
     fs = dumps(run); ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
     out = {}
     for Rq in R_list:
         k = np.argmin(abs(ts*c - Rq))
         if abs(ts[k]*c/Rq - 1) > 0.3: continue
-        d = load(fs[k]); t = ts[k]
-        e = d[d.j == (d.j.min() if track is None else track)].sort_values('x').reset_index(drop=True)
-        ej = e[e.ej]; xcd = (ej.x + ej.dx/2).max()
-        y = (e.x - xcd)*2*sol['GCD']**2/t
-        an = ss.profiles(sol, t, n4f, n1f, npt=3000)
-        row = {}
-        for reg, key, lo, hi in (('ej', 'shocked ejecta', an['shocked ejecta'][0][0]*0.85, -0.01),
-                                 ('w', 'shocked wind', 0.01, an['shocked wind'][0][-1]*0.92)):
-            yy, rr, GG, pp = an[key]; o = np.argsort(yy)
-            m = ((y > lo) & (y < hi)).values
-            if m.sum() < 6: continue
-            ym = y[m].values
-            for q, a in (('rho', rr), ('p', pp), ('G', GG)):
-                v = e[q].values[m]/np.interp(ym, yy[o], a[o]) - 1
-                v = v - np.polyval(np.polyfit(ym, v, 2), ym)
-                row[f'{reg}_{q}'] = np.std(v)
-                if reg == 'w' and q == 'rho':
-                    th = np.array_split(v, 3)
-                    row['w_rho_CD'], row['w_rho_mid'], row['w_rho_FS'] = (np.std(x) for x in th)
-            row[f'{reg}_n'] = int(m.sum())
-            row[f'{reg}_dxspread'] = np.std(e.dx.values[m]/np.median(e.dx.values[m]))
-        out[t*c] = row
+        d = load(fs[k])
+        out[ts[k]*c] = _noise_dump(d[d.j == (d.j.min() if track is None else track)], ts[k], sol)
     return out
+
+
+def noise_window(run, Rmin=3e13, Rmax=1.05e14, ndump=18, track=None):
+    """noise_1d averaged over ~ndump dumps with Rmin < c t < Rmax (one dump is a noisy estimate:
+    its rho scatter varies by ~+-0.006 between dumps). Returns (mean dict, std dict, n dumps)."""
+    sol = _sol()
+    fs = dumps(run); ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+    sel = [i for i in range(len(fs)) if Rmin < ts[i]*c < Rmax]
+    sel = sel[::max(1, len(sel)//ndump)]
+    rows = []
+    for i in sel:
+        d = load(fs[i])
+        rows.append(_noise_dump(d[d.j == (d.j.min() if track is None else track)], ts[i], sol))
+    keys = sorted({k for r in rows for k in r})
+    mean = {k: np.nanmean([r.get(k, np.nan) for r in rows]) for k in keys}
+    std = {k: np.nanstd([r.get(k, np.nan) for r in rows]) for k in keys}
+    return mean, std, len(rows)
+
+
+def noise_table(runs, **kw):
+    """One line per run: dump-averaged shocked-wind scatter, its FS third, the FS pressure offset,
+    and the cost from the GAMMA_TIMING lines and run_info.txt wall time."""
+    print(f"{'run':18s} n_wind  rho(+-sd over dumps)  p      G       rho_FS3  pbias_FS3 | ejecta rho  | wall    ms/it  ncell")
+    for run in runs:
+        try:
+            m, s, n = noise_window(run, **kw)
+        except Exception as ex:
+            print(f'{run:18s} failed: {ex}'); continue
+        wall = ms = nc = ''
+        info = os.path.join(run, 'run_info.txt')
+        if os.path.exists(info):
+            w = [l for l in open(info) if 'wall=' in l]
+            if w: wall = w[-1].split('wall=')[1].strip()
+        log = os.path.join(run, 'run.log')
+        if os.path.exists(log):
+            L = [l for l in open(log) if l.startswith('timing')]
+            if L:
+                f_ = L[-1].split()
+                ms, nc = f_[f_.index('ms/it') - 1], f_[f_.index('ncell') + 1]
+        print(f"{run:18s} {m.get('w_n', 0):5.0f}  {m.get('w_rho', np.nan):.4f} +- {s.get('w_rho', np.nan):.4f} ({n:2d})  "
+              f"{m.get('w_p', np.nan):.4f} {m.get('w_G', np.nan):.5f} {m.get('w_rho_FS', np.nan):.4f}   {m.get('w_pbias_FS', np.nan):+.3f}    | "
+              f"{m.get('ej_rho', np.nan):.4f}      | {wall:>7s} {ms:>6s} {nc:>5s}")
 
 
 def noise_report(run, **kw):
@@ -415,7 +471,8 @@ def main(run, figdir):
 if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == 'noise':           # check_tophat.py noise <run> [<run> ...]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        for r_ in sys.argv[2:]: noise_report(r_)
+        Rw = [float(x) for x in os.environ.get('CHECK_NOISE_R', '3e13,1.05e14').split(',')]
+        noise_table(sys.argv[2:], Rmin=Rw[0], Rmax=Rw[1])
         raise SystemExit
     if len(sys.argv) > 2 and sys.argv[1] == 'coherence':       # check_tophat.py coherence <run> [th_core] [every]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
