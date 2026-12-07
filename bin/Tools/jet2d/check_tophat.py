@@ -199,6 +199,60 @@ def series(run, n_front=N_FRONT):
     return s
 
 
+def noise_1d(run, R_list=(1e13, 1e14, 3e14, 6e14), track=None):
+    """Cell-to-cell noise on one track (default: the first) against the self-similar solution:
+    residual sim/analytic - 1 in the shocked wind and shocked ejecta, minus a quadratic trend in the
+    similarity coordinate (so the number measures scatter, not a smooth offset). Also the scatter in
+    thirds of the shocked wind (CD -> FS) and the spread of cell sizes there. Returns a dict per R."""
+    import rs_selfsimilar as ss
+    sol = ss.solve_thick(G0, F_CONTRAST); sol['G4'] = G0
+    n4f = lambda r: (R0/c/r)**2
+    n1f = lambda r: A/(r*c)**2/rho0
+    fs = dumps(run); ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+    out = {}
+    for Rq in R_list:
+        k = np.argmin(abs(ts*c - Rq))
+        if abs(ts[k]*c/Rq - 1) > 0.3: continue
+        d = load(fs[k]); t = ts[k]
+        e = d[d.j == (d.j.min() if track is None else track)].sort_values('x').reset_index(drop=True)
+        ej = e[e.ej]; xcd = (ej.x + ej.dx/2).max()
+        y = (e.x - xcd)*2*sol['GCD']**2/t
+        an = ss.profiles(sol, t, n4f, n1f, npt=3000)
+        row = {}
+        for reg, key, lo, hi in (('ej', 'shocked ejecta', an['shocked ejecta'][0][0]*0.85, -0.01),
+                                 ('w', 'shocked wind', 0.01, an['shocked wind'][0][-1]*0.92)):
+            yy, rr, GG, pp = an[key]; o = np.argsort(yy)
+            m = ((y > lo) & (y < hi)).values
+            if m.sum() < 6: continue
+            ym = y[m].values
+            for q, a in (('rho', rr), ('p', pp), ('G', GG)):
+                v = e[q].values[m]/np.interp(ym, yy[o], a[o]) - 1
+                v = v - np.polyval(np.polyfit(ym, v, 2), ym)
+                row[f'{reg}_{q}'] = np.std(v)
+                if reg == 'w' and q == 'rho':
+                    th = np.array_split(v, 3)
+                    row['w_rho_CD'], row['w_rho_mid'], row['w_rho_FS'] = (np.std(x) for x in th)
+            row[f'{reg}_n'] = int(m.sum())
+            row[f'{reg}_dxspread'] = np.std(e.dx.values[m]/np.median(e.dx.values[m]))
+        out[t*c] = row
+    return out
+
+
+def noise_report(run, **kw):
+    r = noise_1d(run, **kw)
+    print(f'{run}: cell-to-cell scatter about the self-similar solution (quadratic trend removed)')
+    for R, row in r.items():
+        print(f"  R={R:.1e}: WIND n={row.get('w_n', 0):3d} rho {row.get('w_rho', np.nan):.3f} p {row.get('w_p', np.nan):.3f} "
+              f"G {row.get('w_G', np.nan):.4f} (rho CD/mid/FS {row.get('w_rho_CD', np.nan):.3f}/{row.get('w_rho_mid', np.nan):.3f}/"
+              f"{row.get('w_rho_FS', np.nan):.3f}, dx spread {row.get('w_dxspread', np.nan):.2f}) | EJECTA n={row.get('ej_n', 0):3d} "
+              f"rho {row.get('ej_rho', np.nan):.3f} p {row.get('ej_p', np.nan):.3f} G {row.get('ej_G', np.nan):.4f}")
+    log = os.path.join(run, 'run.log')
+    if os.path.exists(log):
+        L = [l for l in open(log) if l.startswith('timing')]
+        if L: print('  last timing:', L[-1].strip()[:160])
+    return r
+
+
 def track_coherence(run, th_core=None, every=1, R_list=(1e14, 3e14, 6e14)):
     """Track-to-track numerical noise in the core (theta < th_core, default theta_j - 0.03).
     Per dump: spread of the active cell counts, largest radial face offset between neighbouring
@@ -359,6 +413,10 @@ def main(run, figdir):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == 'noise':           # check_tophat.py noise <run> [<run> ...]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        for r_ in sys.argv[2:]: noise_report(r_)
+        raise SystemExit
     if len(sys.argv) > 2 and sys.argv[1] == 'coherence':       # check_tophat.py coherence <run> [th_core] [every]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         track_coherence(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else None, int(sys.argv[4]) if len(sys.argv) > 4 else 1)

@@ -29,7 +29,8 @@
   cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
 
   Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_THMAX (0.2), GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
-  GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
+  GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.1), GAMMA_SPLIT_EJ (3),
+  GAMMA_MERGE_EJ (0.15), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
   in log10 t).
 */
 
@@ -67,6 +68,12 @@ static double vOut    = 1.05;           // outer-face velocity (c)
 static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);  // radial-resolution scale of the regrid score (paper)
 static double upfac   = envDbl("GAMMA_UPFAC", 10.);  // score factor in the upn cells ahead of the FS
 static int    upn     = envInt("GAMMA_UPN", 10);
+// regrid bands (defaults = the GAMMA paper's): wind score S in [merge_w, split_w], ejecta dr/target in
+// [merge_ej, split_ej]; runtime knobs for the 1D noise study
+static double split_w  = envDbl("GAMMA_SPLIT_W", 3.);
+static double merge_w  = envDbl("GAMMA_MERGE_W", 0.1);
+static double split_ej = envDbl("GAMMA_SPLIT_EJ", 3.);
+static double merge_ej = envDbl("GAMMA_MERGE_EJ", 0.15);
 static double f_zone  = 0.1;            // the paper's score applies within f_zone r of the track's outer edge
 static double f_wc    = 0.05;           // deeper, static wind: dr in [0.5, 2] f_wc r
 static double f_vac   = 1.e-4;          // inner ghosts: density x f_vac, cold (~vacuum behind the shell)
@@ -285,8 +292,8 @@ int Grid::checkCellForRegrid(int j, int i){
   if (c->S.prim[TR1] > 0.5){
     double rout_e = Ctot[j][iRbnd[j]-1].G.x[r_];
     double tgt = fmax(dr0, rout_e*dth_reg/pow(c->S.lfac(), 1.5));
-    if (dr > 3.*tgt)    return(split_);
-    if (dr < 0.15*tgt)  return(merge_);
+    if (dr > split_ej*tgt) return(split_);
+    if (dr < merge_ej*tgt) return(merge_);
     return(skip_);
   }
 
@@ -313,8 +320,8 @@ int Grid::checkCellForRegrid(int j, int i){
   double S = dr/(rout*dth_reg)*pow(c->S.lfac(), 1.5);
   if (iS >= 0 and i > iS and i - iS <= upn) S *= upfac;
 
-  if (S > 3.)  return(split_);
-  if (S < 0.1) return(merge_);
+  if (S > split_w) return(split_);
+  if (S < merge_w) return(merge_);
   return(skip_);
 
 }
