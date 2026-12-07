@@ -662,6 +662,13 @@ void Grid::regridCoherent(){
     if (same) head[j] = h;
   }
 
+  coh_nfam = 0; coh_maxfam = 0;
+  for (int j = j0; j <= j1; ++j){
+    if (head[j] != j) continue;
+    int sz = 1; while (j + sz <= j1 and head[j + sz] == j) ++sz;
+    coh_nfam++; coh_maxfam = std::max(coh_maxfam, sz);
+  }
+
   std::vector<std::vector<int> > act(nj), cons(nj);
   #pragma omp parallel for schedule(static)
   for (int j = j0; j <= j1; ++j){

@@ -92,6 +92,7 @@ class Grid{
   // AMR
   void regrid();
   void regridCoherent();        // 2D only: lockstep regrid of tracks with coinciding meshes (GAMMA_COHERENT_REGRID)
+  int coh_nfam = 0, coh_maxfam = 0; // last regridCoherent: number of families, largest family size
   void targetRegridVictims( int j);
    int checkCellForRegrid(int j, int i);
   void applyRegrid(int j, int i, int action);

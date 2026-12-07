@@ -54,8 +54,9 @@ static void timingReport(Grid &grid, long it, double t, const double *tw, double
   #endif
   double tot = tw[0] + tw[1] + tw[2] + tw[3] + tw[4];
   printf("timing: it %ld t %le | %.3f ms/it | regrid %.1f%% ghosts+prep %.1f%% dt %.1f%% evolve %.1f%% io %.1f%% | "
-    "ncell %ld theta_pairs/cell %.3f | mean dt %le\n", it, t, 1e3*tot/nwin, 100*tw[0]/tot, 100*tw[1]/tot,
-    100*tw[2]/tot, 100*tw[3]/tot, 100*tw[4]/tot, ncell, ncell ? (double) npair/ncell : 0., dtsum/nwin);
+    "ncell %ld theta_pairs/cell %.3f | mean dt %le | coherent families %d (largest %d)\n", it, t, 1e3*tot/nwin,
+    100*tw[0]/tot, 100*tw[1]/tot, 100*tw[2]/tot, 100*tw[3]/tot, 100*tw[4]/tot, ncell, ncell ? (double) npair/ncell : 0.,
+    dtsum/nwin, grid.coh_nfam, grid.coh_maxfam);
   fflush(stdout);
 }
 
