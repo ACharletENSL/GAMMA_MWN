@@ -130,8 +130,8 @@ TEXT_BOX = dict(boxstyle='square,pad=0.15', fc='w', ec='none')
 # synchrotron only, but on the panel's own decaying t'_c, so 'syn. only' alone would not
 # separate the two
 PANEL_LABS = ("syn. only\n$t'_{\\rm c1}=t'_{{\\rm c1},\\!i}$",
-              'syn. + adiab. (FC)\n$\\gamma_{{\\rm m},\\!i}I_{\\rm dyn}=10^{2}$',
-              'syn. + adiab. (SC)\n$\\gamma_{{\\rm m},\\!i}I_{\\rm dyn}=10^{-2}$')
+              'syn. + adiab. (FC)\n$\\gamma_{{\\rm m},\\!i}I_{{\\rm dyn},\\!i}=10^{2}$',
+              'syn. + adiab. (SC)\n$\\gamma_{{\\rm m},\\!i}I_{{\\rm dyn},\\!i}=10^{-2}$')
 # the control parameter is gma_m,i I_dyn = 1/C (author 2026-10-23): C, the ratio the runs
 # are set by, is the old dynamical bar{gma}_c,i/gma_m,i, now written 1/(gma_m,i I_dyn)
 
@@ -279,15 +279,16 @@ def _vline(ax, v, lab=None, ls='-', lw=.8, color=INK, ha='center', ymax=1.):
 
 
 # --- (1) the edge tracks ----------------------------------------------------------------
-LAB_GM, LAB_GMM = '$\\gamma_\\mathrm{m}$', '$\\gamma_\\mathrm{M}$'
+# article notation (2026-12-07): element quantities always with (t';t'_i), values at injection X_i
+LAB_GM, LAB_GMM = "$\\gamma_\\mathrm{m}(t';t'_i)$", "$\\gamma_\\mathrm{M}(t';t'_i)$"
 TCI = "t'_{{\\rm c1},\\!i}"         # the article's t'_{\\c1,i}: upright c, italic i
 LAB_GUIDE, LAB_TDYN = f"$(\\Delta t'_i/{TCI})^{{-1}}$", "$t'_{\\rm dyn}$"
 # the knees are named for the PHYSICAL time, not for tt: the abscissa is t'/t'_c,i, and
 # outside panel (a) that is not tt at all -- tt lags it once the field decays
-LAB_TMM, LAB_TM = "$t'_\\mathrm{M}$", "$t'_\\mathrm{m}$"
+LAB_TMM, LAB_TM = "$t'_{\\mathrm{M},\\!i}$", "$t'_{\\mathrm{m},\\!i}$"
 LAB_TC1 = f"${TCI}$"               # t'_c1,i: time to cool down to gamma_e = 1 (VFC from there)
 LAB_SYN = 'syn. only'       # the same population with the expansion switched off
-LAB_GC = '$I_{\\rm dyn}^{-1}$'   # 1/I(2t'_i), where the line is drawn (article 2026-10-23)
+LAB_GC = '$I_{{\\rm dyn},\\!i}^{-1}$'   # 1/I(2t'_i), where the line is drawn (article 2026-10-23)
 SYN_REF = '0.62'            # lighter than the tracks, and solid/dashed rather than the
                             # guides' dash-dot and dotted, so it reads as another CASE
 
