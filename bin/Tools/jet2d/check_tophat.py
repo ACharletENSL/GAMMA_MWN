@@ -369,10 +369,10 @@ def track_coherence(run, th_core=None, every=1, R_list=(1e14, 3e14, 6e14)):
 def bm_wind(chi, Gsh2, n1):
     """Blandford & McKee (1976) k = 2 (m = 3 - k = 1) profiles behind a shock of Lorentz factor
     Gamma_sh^2 = Gsh2 in an upstream of comoving density n1 (rho0' units at the shock radius):
-    Gamma^2 = Gsh2/(2 chi), p = (2/3) n1 Gsh2 chi^-3/2, n' = 2 n1 Gamma_sh chi^-2,
+    Gamma^2 = Gsh2/(2 chi), p = (2/3) n1 Gsh2 chi^-3/2, n' = 2 sqrt2 n1 Gamma_sh chi^-1 (h = chi^-3/2, g = chi^-1),
     chi = (1 + 4 Gsh2)(1 - r/R_sh)."""
     chi = np.maximum(chi, 1.)
-    return dict(G=np.sqrt(0.5*Gsh2/chi + 1.), p=2/3*n1*Gsh2*chi**-1.5, rho=2*n1*np.sqrt(Gsh2)*chi**-2.)
+    return dict(G=np.sqrt(0.5*Gsh2/chi + 1.), p=2/3*n1*Gsh2*chi**-1.5, rho=2*np.sqrt(2)*n1*np.sqrt(Gsh2)/chi)
 
 
 def _fs_bm(e):
