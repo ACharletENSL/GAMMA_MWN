@@ -34,7 +34,7 @@
   ~40% cheaper. The upstream cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
 
   Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_THMAX (0.2), GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
-  GAMMA_UPFAC (1; paper 10), GAMMA_UPN (10), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.1), GAMMA_SPLIT_EJ (3),
+  GAMMA_UPFAC (1; paper 10), GAMMA_UPN (10), GAMMA_UPDN (0, off), GAMMA_FRONT_SD (0), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.1), GAMMA_SPLIT_EJ (3),
   GAMMA_MERGE_EJ (0.15), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
   in log10 t).
 */
@@ -73,6 +73,17 @@ static double vOut    = 1.05;           // outer-face velocity (c)
 static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);  // radial-resolution scale of the regrid score (paper)
 static double upfac   = envDbl("GAMMA_UPFAC", 1.);   // score factor in the upn cells ahead of the FS (paper: 10; 1 = off, see header)
 static int    upn     = envInt("GAMMA_UPN", 10);
+// Refinement layer BEHIND the FS (off by default, GAMMA_UPDN = 0). A cell swept by a strong
+// relativistic shock comes out with its score divided by 4 Gamma^1/2 (lab compression 4 Gamma^2,
+// score ~ dr Gamma^1.5), so every swept cell lands below the merge threshold and is merged several
+// times right behind the front, where the gradients are steepest: that merge cascade is the
+// shocked-wind noise (more of it with upfac > 1). With updn > 0 the updn shocked cells behind the
+// front get S x (upfac 4 Gamma^1/2)^w, w falling linearly from 1 at the front to 0 updn cells
+// back: a freshly shocked cell keeps its Lagrangian size and the merges spread over the layer.
+static int    updn    = envInt("GAMMA_UPDN", 0);
+// front used for the upn/updn zones: 0 = outermost 'hot' cell (p > 1e3 p_w or Gamma > 1.05; the
+// outer end of the smeared shock), 1 = outermost cell flagged by GAMMA's shock detector (Sd).
+static int    front_sd = envInt("GAMMA_FRONT_SD", 0);
 // regrid bands (defaults = the GAMMA paper's): wind score S in [merge_w, split_w], ejecta dr/target in
 // [merge_ej, split_ej]; runtime knobs for the 1D noise study
 static double split_w  = envDbl("GAMMA_SPLIT_W", 3.);
@@ -284,6 +295,9 @@ int Grid::checkCellForRegrid(int j, int i){
       windState(Ctot[j][ii].G.x[r_], &rwi, &pwi);
       // a real shock: the wind's p = 1e-5 rho c^2 is so low that numerical heating of the
       // upstream (merges of slightly moving cells) passes 1.5 p_w ~20 R/(2G^2) ahead of the FS
+      #if SHOCK_DETECTION_ == ENABLED_
+        if (front_sd){ if (Ctot[j][ii].isShocked){ iS = ii; break; } else continue; }
+      #endif
       if (Ctot[j][ii].S.prim[PPP] > 1.e3*pwi or Ctot[j][ii].S.lfac() > 1.05){ iS = ii; break; }
     }
     iS_track[j] = iS;
@@ -324,6 +338,10 @@ int Grid::checkCellForRegrid(int j, int i){
 
   double S = dr/(rout*dth_reg)*pow(c->S.lfac(), 1.5);
   if (iS >= 0 and i > iS and i - iS <= upn) S *= upfac;
+  if (updn > 0 and iS >= 0 and i <= iS and iS - i < updn and hot){
+    double w = 1. - double(iS - i)/updn;
+    S *= pow(upfac*4.*sqrt(c->S.lfac()), w);
+  }
 
   if (S > split_w) return(split_);
   if (S < merge_w) return(merge_);

@@ -543,6 +543,71 @@ def long1d(run, figdir, ndump=40):
     return s
 
 
+def front_resolution(e, t, q=None, R_x=7.9e14):
+    """Forward-shock front and the observer-time resolution of emission computed from the cells
+    behind it (one track, e sorted by x). No emission is computed: only onset times.
+    A shocked-wind cell k (counted from the outermost hot cell inward, lab mass m_k, mass m_cum
+    outside it, total swept wind mass M) was swept when the shock was at r_on = R (1 - m_cum/M)
+    (swept mass ~ r in a wind); it holds the wind from r_on - dr_on to r_on with
+    dr_on/r_on = m_k/(M - m_cum). Its onset spans dT/T = q dr_on/r_on in observer time on the
+    axis (T = t - R/c), q = dlnT/dlnR = 1 while Gamma_sh is constant (crossing), 2 once
+    Gamma_sh^2 ~ 1/R (BM, k = 2). That is the time resolution a lightcurve built from that cell
+    can have. Also the smeared front: the 'ramp' from the steepest Gamma drop (the shock) to the
+    outer edge of the outermost hot cell, in R, in units of the CD-FS width, and its number of cells."""
+    Rc = (e.x[e.hot].max() + e.dx[e.hot].iloc[-1]/2)*c if e.hot.any() else np.nan
+    if q is None:
+        q = 1. if Rc < R_x else (2. if Rc > 1.5*R_x else 1.5)
+    icd = e.index[e.ej].max()
+    ihot = e.index[e.hot].max()
+    w = e.loc[icd+1:]
+    jfs = w.index[np.argmax(-np.diff(np.r_[w.G.values, 1.0]))]
+    Gd = e.G.loc[max(jfs-4, icd+1):jfs].max()
+    x_sh = e.x[jfs] + e.dx[jfs]/2
+    x_hot = e.x[ihot] + e.dx[ihot]/2
+    x_cd = e.x[icd] + e.dx[icd]/2
+    sw = e.loc[icd+1:ihot].iloc[::-1]                  # shocked wind, front first
+    m = (sw.D*sw.dV).values
+    M = m.sum()
+    mcum = np.cumsum(m) - m                            # mass outside each cell
+    rel = m/(M - mcum)                                 # dr_on/r_on
+    r_on = 1 - (mcum + m/2)/M                          # r_on/R
+    rec = r_on > 0.5
+    Gsh2 = 2*Gd**2
+    T = Rc/(2*q*Gsh2*c)                                # R/(2 Gsh^2 c) coasting, R/(4 Gsh^2 c) BM k=2
+    nb = min(len(sw), ihot - jfs + 3)
+    return dict(R=Rc, q=q, T=T, Gd=Gd, ramp_R=(x_hot - x_sh)/(x_hot), ramp_layer=(x_hot - x_sh)/(x_sh - x_cd),
+                n_ramp=ihot - jfs, n_wind=len(sw), dT_ramp=q*(x_hot - x_sh)/x_hot,
+                dT_front=q*rel[:nb].max(), dT_med=q*np.median(rel[rec]), dT_max=q*rel[rec].max(),
+                n_recent=int(rec.sum()), per_dex=rec.sum()/(q*np.log10(2.)))
+
+
+def front_table(runs, R_list=(3e13, 1e14, 3e14, 3e15, 1e16), nd=5):
+    """front_resolution averaged over nd dumps around each R, per run, plus the cost."""
+    print('dT/T = observer-time span of one cell\'s onset (q dr_on/r_on); "front" = worst of the cells from the shock to the outermost hot one,')
+    print('"recent" = cells swept in the last factor 2 in radius (median, max, cells per decade of T); ramp = smeared shock (steepest drop -> outer hot edge)')
+    for run in runs:
+        fs = dumps(run)
+        if not fs: print(f'{run}: no dumps'); continue
+        ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+        info = os.path.join(run, 'run_info.txt'); wall = ''
+        if os.path.exists(info):
+            ww = [l for l in open(info) if 'wall=' in l]
+            if ww: wall = ww[-1].split('wall=')[1].strip()
+        print(f'== {run}  (wall {wall})')
+        print('     R [cm]  q  T_obs [s]  Gamma_d | ramp/R    ramp/layer n_ramp | dT/T: ramp    front   recent med/max   | cells: wind recent  /dex')
+        for Rq in R_list:
+            k = np.argmin(abs(ts*c - Rq))
+            if abs(ts[k]*c/Rq - 1) > 0.3: continue
+            rows = []
+            for kk in range(max(k - nd//2, 0), min(k + nd//2 + 1, len(fs))):
+                d = load(fs[kk]); e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
+                try: rows.append(front_resolution(e, ts[kk]))
+                except Exception: pass
+            if not rows: continue
+            a = pd.DataFrame(rows).mean()
+            print(f'  {a.R:.2e} {a.q:3.1f} {a["T"]:9.3g} {a.Gd:7.1f} | {a.ramp_R:.2e} {a.ramp_layer:9.3f} {a.n_ramp:5.1f}  | {a.dT_ramp:.1e} {a.dT_front:.1e}  {a.dT_med:.1e}/{a.dT_max:.1e} | {a.n_wind:5.0f} {a.n_recent:5.0f} {a.per_dex:5.0f}')
+
+
 def maps(run, figdir, nshow=4):
     fs = dumps(run)
     idx = np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))
@@ -650,6 +715,10 @@ if __name__ == '__main__':
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         Rw = [float(x) for x in os.environ.get('CHECK_NOISE_R', '3e13,1.05e14').split(',')]
         noise_table(sys.argv[2:], Rmin=Rw[0], Rmax=Rw[1])
+        raise SystemExit
+    if len(sys.argv) > 2 and sys.argv[1] == 'front':           # check_tophat.py front <run> [<run> ...]
+        Rl = [float(x) for x in os.environ.get('CHECK_FRONT_R', '3e13,1e14,3e14,3e15,1e16').split(',')]
+        front_table(sys.argv[2:], R_list=Rl)
         raise SystemExit
     if len(sys.argv) > 2 and sys.argv[1] == 'long1d':          # check_tophat.py long1d <run> [figdir]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
