@@ -381,11 +381,12 @@ def _fs_bm(e):
     shock_profile). After crossing the outermost 'hot' cell is a large, partly swept upstream cell
     (Gamma ~ 3, up to ~1e-3 R wide while the shocked layer is ~R/4Gamma^2), so it cannot set R_sh.
     Returns (index of the last downstream cell, R_sh in ls = its outer edge, Gamma_sh^2 = 2 x the
-    mean Gamma of the 3 cells behind it)."""
+    peak Gamma of the 5 cells behind it: the last downstream cell is already part of the smeared
+    shock, and averaging it in biased Gamma_sh^2 ~10% low)."""
     icd = e.index[e.ej].max()
     w = e.loc[icd+1:]
     jfs = w.index[np.argmax(-np.diff(np.r_[w.G.values, 1.0]))]
-    Gd = e.G.loc[max(jfs-2, icd+1):jfs].mean()
+    Gd = e.G.loc[max(jfs-4, icd+1):jfs].max()
     return jfs, e.x[jfs] + e.dx[jfs]/2, 2*Gd**2
 
 
