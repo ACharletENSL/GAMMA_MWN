@@ -366,6 +366,164 @@ def track_coherence(run, th_core=None, every=1, R_list=(1e14, 3e14, 6e14)):
               f'theta-averaged {np.std(R_.mean(0)):.3f}; adjacent-track corr {cadj:+.2f}; {len(std)} tracks')
 
 
+def bm_wind(chi, Gsh2, n1):
+    """Blandford & McKee (1976) k = 2 (m = 3 - k = 1) profiles behind a shock of Lorentz factor
+    Gamma_sh^2 = Gsh2 in an upstream of comoving density n1 (rho0' units at the shock radius):
+    Gamma^2 = Gsh2/(2 chi), p = (2/3) n1 Gsh2 chi^-3/2, n' = 2 n1 Gamma_sh chi^-2,
+    chi = (1 + 4 Gsh2)(1 - r/R_sh)."""
+    chi = np.maximum(chi, 1.)
+    return dict(G=np.sqrt(0.5*Gsh2/chi + 1.), p=2/3*n1*Gsh2*chi**-1.5, rho=2*n1*np.sqrt(Gsh2)*chi**-2.)
+
+
+def _detrended_scatter(x, v):
+    """std of v about a quadratic in x (cell-to-cell scatter, smooth offset removed)"""
+    return np.std(v - np.polyval(np.polyfit(x, v, 2), x)) if len(x) > 6 else np.nan
+
+
+def long1d(run, figdir, ndump=40):
+    """Long-term checks on one track (a 1D run, or the axis of a 2D one), from the coasting shell
+    through RS crossing to deceleration, on ~ndump log-spaced dumps:
+      stability    energy drift, cell count, Gamma of the unshocked shell (should stay Gamma_0) and
+                   its density against the coasting rho0' (R0/r)^2, the wind ahead of the FS left
+                   at rest (max Gamma - 1, max p/p_wind, max |rho/rho_wind - 1| beyond the FS cell)
+      crossing     (R < 0.8 R_cross, measured) sim/self-similar - 1 behind the RS, at the CD, behind
+                   the FS (rs_selfsimilar.profiles) and the detrended shocked-wind scatter
+      decelerating (R > 1.5 R_cross) BM76 k = 2: E_eff/E_iso from Gamma behind the FS
+                   (Gamma_sh^2 = 9 E/(8 pi A c^2 R)), then the profile shape sim/BM - 1 in chi bins
+                   with Gamma_sh set by the measured FS, and the detrended scatter of ln rho, ln p
+                   against ln chi
+    Writes long1d_<run>.png (time series) and long1d_bm_<run>.png (BM profiles after crossing)."""
+    import rs_selfsimilar as ss
+    os.makedirs(figdir, exist_ok=True)
+    sol = _sol()
+    n4f = lambda r: (R0/c/r)**2
+    n1f = lambda r: A/(r*c)**2/rho0
+    fs = dumps(run); ts = np.array([float(open(f).readlines()[1].split()[0]) for f in fs])
+    sel = np.unique(np.searchsorted(ts, np.logspace(np.log10(ts[1]), np.log10(ts[-1]), ndump)).clip(0, len(ts)-1))
+    rows = []
+    E0 = (load(fs[0]).eval('tau*dV')).sum()
+    for k in sel:
+        d = load(fs[k]); t = ts[k]
+        e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
+        st = track_stats(e)
+        r = dict(_k=k, t=t, R=st['R_FS']*c, ncell=len(d), dE=(d.tau*d.dV).sum()/E0 - 1, f_un=st.get('f_un', np.nan))
+        # unshocked shell (tail cell and RS front cell left out)
+        if np.isfinite(st.get('R_RS', np.nan)):
+            un = e[e.ej & (e.x + e.dx/2 < st['R_RS'])]
+            un = un.iloc[1:-1] if len(un) > 4 else un.iloc[0:0]
+            if len(un):
+                r['shell_G'] = np.median(un.G)/G0 - 1
+                r['shell_rho'] = np.median(un.rho/((R0/c)/un.x)**2) - 1
+        # wind ahead of the FS cell
+        if e.hot.any():
+            up = e.loc[e.index[e.hot].max()+2:]
+            if len(up):
+                rw = A/(up.x*c)**2/rho0
+                r['up_G'] = (up.G - 1).max()
+                r['up_p'] = (up.p/(eta_w*rw)).max()
+                r['up_rho'] = np.abs(up.rho/rw - 1).max()
+        rows.append(r)
+    s = pd.DataFrame(rows)
+    s['f_un'] = s.f_un.cummin()
+    crossed = s[s.f_un < 0.01]
+    Rx = crossed.R.iloc[0] if len(crossed) else np.inf
+    for i, r in s.iterrows():
+        d = load(fs[int(r._k)]); t = r.t
+        e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
+        if r.R < 0.8*Rx and r.f_un < 0.95:
+            an = ss.profiles(sol, t, n4f, n1f, npt=2000)
+            sp = shock_profile(e)
+            if sp:
+                a3, a2 = an['shocked ejecta'], an['shocked wind']
+                for key, val in (('G_RS', a3[2][0]), ('G_CD', a3[2][-1]), ('G_FS', a2[2][-1]),
+                                 ('p_RS', a3[3][0]), ('p_CD', a3[3][-1]), ('p_FS', a2[3][-1])):
+                    s.loc[i, 'ss_' + key] = sp[key]/val - 1
+            try:
+                nd = _noise_dump(e, t, sol)
+                s.loc[i, 'scatter_rho'] = nd.get('w_rho', np.nan)
+                s.loc[i, 'scatter_p'] = nd.get('w_p', np.nan)
+            except Exception:
+                pass
+        elif r.R > 1.5*Rx:
+            n1 = A/(r.R)**2/rho0
+            ifs = e.index[e.hot].max()
+            Gd = e.G.loc[max(ifs-3, 0):ifs-1].mean()        # behind the FS (3 cells)
+            Gsh2 = 2*Gd**2
+            s.loc[i, 'bm_Eeff'] = Gsh2/(9*Eiso/(8*np.pi*A*c**2*r.R))
+            chi = (1 + 4*Gsh2)*(1 - e.x/(r.R/c))
+            sw = e[(~e.ej) & e.hot & (chi > 1.2)]
+            ch = chi[sw.index]
+            bm = bm_wind(ch.values, Gsh2, n1)
+            for lo, hi in ((1.2, 3), (3, 10), (10, 100)):
+                m = ((ch >= lo) & (ch < hi)).values
+                for q in ('G', 'p', 'rho'):
+                    s.loc[i, f'bm_{q}_{lo:g}'] = np.median(sw[q].values[m]/bm[q][m]) - 1 if m.sum() else np.nan
+            lc = np.log(ch.values)
+            s.loc[i, 'scatter_rho'] = _detrended_scatter(lc, np.log(sw.rho.values))
+            s.loc[i, 'scatter_p'] = _detrended_scatter(lc, np.log(sw.p.values))
+            s.loc[i, 'chi_CD'] = chi[e.index[e.ej].max()] if e.ej.any() else np.nan
+    pd.set_option('display.width', 250); pd.set_option('display.max_columns', 40)
+    f3 = lambda x: f'{x:.3g}'
+    print(f'{run}: measured crossing R_x = {Rx:.3e} cm; {len(s)} dumps')
+    cols = ['R', 'ncell', 'dE', 'f_un', 'shell_G', 'shell_rho', 'up_G', 'up_p', 'up_rho', 'scatter_rho', 'scatter_p']
+    print(s[[k for k in cols if k in s]].to_string(index=False, float_format=f3))
+    ssc = [k for k in s if k.startswith('ss_')]
+    if ssc:
+        print('crossing phase: sim/self-similar - 1')
+        print(s[['R'] + ssc].dropna().to_string(index=False, float_format=f3))
+    if 'bm_Eeff' in s:
+        bmc = [k for k in s if k.startswith('bm_')] + ['chi_CD']
+        print('deceleration: BM76 k=2 (E_eff/E_iso from Gamma behind the FS; shape sim/BM - 1 with the measured Gamma_sh)')
+        print(s[['R'] + bmc].dropna(subset=['bm_Eeff']).to_string(index=False, float_format=f3))
+
+    name = os.path.basename(run.rstrip('/'))
+    fig, ax = plt.subplots(2, 3, figsize=(15, 7))
+    R = s.R
+    ax[0, 0].semilogx(R, s.dE, 'k.-'); ax[0, 0].set_ylabel('E/E0 - 1')
+    ax[0, 1].semilogx(R, s.ncell, 'k.-'); ax[0, 1].set_ylabel('cells')
+    for q, lab in (('shell_G', r'$\Gamma/\Gamma_0-1$'), ('shell_rho', r"$\rho'/\rho'_{coast}-1$")):
+        if q in s: ax[0, 2].semilogx(R, s[q], '.-', label=lab)
+    ax[0, 2].legend(fontsize=7); ax[0, 2].set_ylabel('unshocked shell')
+    for q, lab in (('up_G', r'max $\Gamma-1$'), ('up_p', r'max $p/p_w$'), ('up_rho', r'max $|\rho/\rho_w-1|$')):
+        if q in s: ax[1, 0].loglog(R, np.maximum(s[q], 1e-12), '.-', label=lab)
+    ax[1, 0].legend(fontsize=7); ax[1, 0].set_ylabel('wind ahead of the FS')
+    for q in ssc:
+        ax[1, 1].semilogx(R, s[q], '.-', label=q[3:])
+    for q in ('bm_G_1.2', 'bm_p_1.2', 'bm_rho_1.2'):
+        if q in s: ax[1, 1].semilogx(R, s[q], 'x--', label=q)
+    if 'bm_Eeff' in s: ax[1, 1].semilogx(R, s.bm_Eeff - 1, 'k+--', label='E_eff/E_iso - 1')
+    ax[1, 1].axhline(0, c='0.6', lw=0.5); ax[1, 1].set_ylim(-0.5, 0.5); ax[1, 1].legend(fontsize=6, ncol=2)
+    ax[1, 1].set_ylabel('sim/analytic - 1 (self-similar | BM76)')
+    for q in ('scatter_rho', 'scatter_p'):
+        if q in s: ax[1, 2].semilogx(R, s[q], '.-', label=q)
+    ax[1, 2].legend(fontsize=7); ax[1, 2].set_ylabel('shocked-wind detrended scatter')
+    for a in ax.flat:
+        if np.isfinite(Rx): a.axvline(Rx, c='r', lw=0.6, ls=':')
+        a.set_xlabel(r'$R_{FS}$ [cm]')
+    fig.tight_layout(); fn = os.path.join(figdir, f'long1d_{name}.png'); fig.savefig(fn, dpi=130); plt.close(fig)
+    print('figure:', os.path.abspath(fn))
+    late = s[s.R > 1.5*Rx]
+    if len(late):
+        pick = late.iloc[np.unique(np.linspace(0, len(late)-1, 4).astype(int))]
+        fig, ax = plt.subplots(1, 3, figsize=(15, 4))
+        for _, r in pick.iterrows():
+            d = load(fs[int(r._k)]); e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
+            ifs = e.index[e.hot].max(); Gd = e.G.loc[max(ifs-3, 0):ifs-1].mean(); Gsh2 = 2*Gd**2
+            chi = (1 + 4*Gsh2)*(1 - e.x/(r.R/c)); n1 = A/(r.R)**2/rho0
+            m = (chi > 0.3) & (chi < 1e3)
+            cc = np.logspace(0, 3, 200); bm = bm_wind(cc, Gsh2, n1)
+            for a, q in zip(ax, ('G', 'p', 'rho')):
+                l, = a.loglog(chi[m], e[q][m], '.', ms=3, label=f'R={r.R:.2e}')
+                a.loglog(cc, bm[q], '-', c=l.get_color(), lw=0.8)
+                if e.ej.any(): a.axvline(chi[e.index[e.ej].max()], c=l.get_color(), lw=0.5, ls=':')
+        for a, q in zip(ax, (r'$\Gamma$', r"$p/\rho_0' c^2$", r"$\rho'/\rho_0'$")):
+            a.set_xlabel(r'$\chi$ (BM76, $\Gamma_{sh}$ from the measured FS)'); a.set_ylabel(q)
+        ax[0].legend(fontsize=7); ax[0].set_title('points: simulation, lines: BM76 k=2, dotted: CD', fontsize=8)
+        fig.tight_layout(); fn = os.path.join(figdir, f'long1d_bm_{name}.png'); fig.savefig(fn, dpi=130); plt.close(fig)
+        print('figure:', os.path.abspath(fn))
+    return s
+
+
 def maps(run, figdir, nshow=4):
     fs = dumps(run)
     idx = np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))
@@ -473,6 +631,10 @@ if __name__ == '__main__':
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         Rw = [float(x) for x in os.environ.get('CHECK_NOISE_R', '3e13,1.05e14').split(',')]
         noise_table(sys.argv[2:], Rmin=Rw[0], Rmax=Rw[1])
+        raise SystemExit
+    if len(sys.argv) > 2 and sys.argv[1] == 'long1d':          # check_tophat.py long1d <run> [figdir]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        long1d(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else os.path.join(sys.argv[2], 'figs'))
         raise SystemExit
     if len(sys.argv) > 2 and sys.argv[1] == 'coherence':       # check_tophat.py coherence <run> [th_core] [every]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
