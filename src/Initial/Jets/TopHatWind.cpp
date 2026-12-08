@@ -25,11 +25,16 @@
   dr0 = Delta0/Nsh (split > 3 dr0, merge < 0.15 dr0). The wind -- unshocked, shocked by the FS,
   and lateral -- uses the GAMMA paper's score (Ayache+2022 Sect. 5.2), validated here on the
   BM wedge (Tests/BMwedge.cpp: Gamma(chi) within 1-4% of BM): S = dr/(r_out dth_reg) Gamma^1.5
-  in [0.1, 3], x upfac (10) in the upn (10) cells ahead of the forward shock. The upstream
-  cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
+  in [0.1, 3]. The paper also multiplies S by upfac = 10 in the upn = 10 cells ahead of the
+  forward shock; here upfac defaults to 1 (off). The refined upstream cells are merged several
+  times just behind the FS, where the gradients are steepest, and each merge leaves a density
+  error. The 1D shocked-wind density scatter is 4.9% at upfac 10 and 2.0% at upfac 1. In 2D the
+  merges seed track-to-track mesh misalignment: the per-track scatter falls from 14% to ~1% at
+  50 tracks. Crossing radius, Gamma_CD and the deceleration slope are unchanged, and the run is
+  ~40% cheaper. The upstream cells about to be swept set dt (~ CFL dr/c), so dt grows ~ r.
 
   Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_THMAX (0.2), GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
-  GAMMA_UPFAC (10), GAMMA_UPN (10), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.1), GAMMA_SPLIT_EJ (3),
+  GAMMA_UPFAC (1; paper 10), GAMMA_UPN (10), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.1), GAMMA_SPLIT_EJ (3),
   GAMMA_MERGE_EJ (0.15), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
   in log10 t).
 */
@@ -66,7 +71,7 @@ static int    Nmax    = envInt("GAMMA_NMAX", 1500);
 static double f_ahead = 0.05;           // initial wind buffer ahead of the shell, units of R0
 static double vOut    = 1.05;           // outer-face velocity (c)
 static double dth_reg = envDbl("GAMMA_DTHREG", PI/2000.);  // radial-resolution scale of the regrid score (paper)
-static double upfac   = envDbl("GAMMA_UPFAC", 10.);  // score factor in the upn cells ahead of the FS
+static double upfac   = envDbl("GAMMA_UPFAC", 1.);   // score factor in the upn cells ahead of the FS (paper: 10; 1 = off, see header)
 static int    upn     = envInt("GAMMA_UPN", 10);
 // regrid bands (defaults = the GAMMA paper's): wind score S in [merge_w, split_w], ejecta dr/target in
 // [merge_ej, split_ej]; runtime knobs for the 1D noise study
@@ -298,7 +303,7 @@ int Grid::checkCellForRegrid(int j, int i){
   }
 
   // wind: the GAMMA paper's score (Ayache+2022 Sect. 5.2; validated on the BM wedge, BMwedge.cpp)
-  //   S = dr/(r_out dth_reg) Gamma^1.5,  split S > 3, merge S < 0.1,  S x upfac in the upn
+  //   S = dr/(r_out dth_reg) Gamma^1.5,  split S > 3, merge S < 0.1,  S x upfac (default 1) in the upn
   //   cells ahead of the forward shock (outermost cell with p > 1e3 p_wind or Gamma > 1.05).
   // Its scale is r_out, so on wind-only tracks (inner face static at R0) it would keep ~4000
   // static cells per track; the paper's jet domain is a thin shell. So it applies to shocked
