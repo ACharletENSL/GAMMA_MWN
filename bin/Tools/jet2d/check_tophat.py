@@ -375,6 +375,19 @@ def bm_wind(chi, Gsh2, n1):
     return dict(G=np.sqrt(0.5*Gsh2/chi + 1.), p=2/3*n1*Gsh2*chi**-1.5, rho=2*n1*np.sqrt(Gsh2)*chi**-2.)
 
 
+def _fs_bm(e):
+    """Forward shock for the BM comparison: the steepest Gamma drop ahead of the CD (as in
+    shock_profile). After crossing the outermost 'hot' cell is a large, partly swept upstream cell
+    (Gamma ~ 3, up to ~1e-3 R wide while the shocked layer is ~R/4Gamma^2), so it cannot set R_sh.
+    Returns (index of the last downstream cell, R_sh in ls = its outer edge, Gamma_sh^2 = 2 x the
+    mean Gamma of the 3 cells behind it)."""
+    icd = e.index[e.ej].max()
+    w = e.loc[icd+1:]
+    jfs = w.index[np.argmax(-np.diff(np.r_[w.G.values, 1.0]))]
+    Gd = e.G.loc[max(jfs-2, icd+1):jfs].mean()
+    return jfs, e.x[jfs] + e.dx[jfs]/2, 2*Gd**2
+
+
 def _detrended_scatter(x, v):
     """std of v about a quadratic in x (cell-to-cell scatter, smooth offset removed)"""
     return np.std(v - np.polyval(np.polyfit(x, v, 2), x)) if len(x) > 6 else np.nan
@@ -407,8 +420,8 @@ def long1d(run, figdir, ndump=40):
         e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
         st = track_stats(e)
         r = dict(_k=k, t=t, R=st['R_FS']*c, ncell=len(d), dE=(d.tau*d.dV).sum()/E0 - 1, f_un=st.get('f_un', np.nan))
-        # unshocked shell (tail cell and RS front cell left out)
-        if np.isfinite(st.get('R_RS', np.nan)):
+        # unshocked shell (tail cell and RS front cell left out), before crossing only
+        if np.isfinite(st.get('R_RS', np.nan)) and st.get('f_un', 0) > 0.01:
             un = e[e.ej & (e.x + e.dx/2 < st['R_RS'])]
             un = un.iloc[1:-1] if len(un) > 4 else un.iloc[0:0]
             if len(un):
@@ -445,12 +458,11 @@ def long1d(run, figdir, ndump=40):
             except Exception:
                 pass
         elif r.R > 1.5*Rx:
-            n1 = A/(r.R)**2/rho0
-            ifs = e.index[e.hot].max()
-            Gd = e.G.loc[max(ifs-3, 0):ifs-1].mean()        # behind the FS (3 cells)
-            Gsh2 = 2*Gd**2
-            s.loc[i, 'bm_Eeff'] = Gsh2/(9*Eiso/(8*np.pi*A*c**2*r.R))
-            chi = (1 + 4*Gsh2)*(1 - e.x/(r.R/c))
+            jfs, Rsh, Gsh2 = _fs_bm(e)
+            n1 = A/(Rsh*c)**2/rho0
+            s.loc[i, 'bm_Eeff'] = Gsh2/(9*Eiso/(8*np.pi*A*c**2*Rsh*c))
+            s.loc[i, 'R_sh/R_hot'] = Rsh*c/r.R
+            chi = (1 + 4*Gsh2)*(1 - e.x/Rsh)
             sw = e[(~e.ej) & e.hot & (chi > 1.2)]
             ch = chi[sw.index]
             bm = bm_wind(ch.values, Gsh2, n1)
@@ -508,8 +520,8 @@ def long1d(run, figdir, ndump=40):
         fig, ax = plt.subplots(1, 3, figsize=(15, 4))
         for _, r in pick.iterrows():
             d = load(fs[int(r._k)]); e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
-            ifs = e.index[e.hot].max(); Gd = e.G.loc[max(ifs-3, 0):ifs-1].mean(); Gsh2 = 2*Gd**2
-            chi = (1 + 4*Gsh2)*(1 - e.x/(r.R/c)); n1 = A/(r.R)**2/rho0
+            jfs, Rsh, Gsh2 = _fs_bm(e)
+            chi = (1 + 4*Gsh2)*(1 - e.x/Rsh); n1 = A/(Rsh*c)**2/rho0
             m = (chi > 0.3) & (chi < 1e3)
             cc = np.logspace(0, 3, 200); bm = bm_wind(cc, Gsh2, n1)
             for a, q in zip(ax, ('G', 'p', 'rho')):
