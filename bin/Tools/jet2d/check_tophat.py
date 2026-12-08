@@ -37,6 +37,7 @@ c = 2.99792458e10
 Eiso, G0, thj, T, Astar, R0 = 1e53, 200., 0.1, 1., 1., 1e12
 A = 5e11*Astar
 Theta0, eta_w = 5e-5, 1e-5
+P_FLOOR = 1e-16                    # rho0' c^2 units: GAMMA's pressure floor
 D0 = c*T
 h0 = 2.5*Theta0 + np.sqrt(2.25*Theta0**2 + 1.)
 rho0 = Eiso/(4*np.pi*R0**2*D0*c**2*(G0**2*h0 - Theta0 - G0))
@@ -370,7 +371,7 @@ def bm_wind(chi, Gsh2, n1):
     """Blandford & McKee (1976) k = 2 (m = 3 - k = 1) profiles behind a shock of Lorentz factor
     Gamma_sh^2 = Gsh2 in an upstream of comoving density n1 (rho0' units at the shock radius):
     Gamma^2 = Gsh2/(2 chi), p = (2/3) n1 Gsh2 chi^-3/2, n' = 2 sqrt2 n1 Gamma_sh chi^-1 (h = chi^-3/2, g = chi^-1),
-    chi = (1 + 4 Gsh2)(1 - r/R_sh)."""
+    chi = (1 + 4 Gsh2)(1 - r/(c t)) = 1 + 4 Gsh2 (1 - r/R_sh) (chi = 1 at the shock, R_sh = c t (1 - 1/(4 Gsh2))."""
     chi = np.maximum(chi, 1.)
     return dict(G=np.sqrt(0.5*Gsh2/chi + 1.), p=2/3*n1*Gsh2*chi**-1.5, rho=2*np.sqrt(2)*n1*np.sqrt(Gsh2)/chi)
 
@@ -433,13 +434,15 @@ def long1d(run, figdir, ndump=40):
             if len(up):
                 rw = A/(up.x*c)**2/rho0
                 r['up_G'] = (up.G - 1).max()
-                r['up_p'] = (up.p/(eta_w*rw)).max()
+                r['up_p'] = (up.p/np.maximum(eta_w*rw, P_FLOOR)).max()      # the floor overtakes p_w ~ r^-2 late
                 r['up_rho'] = np.abs(up.rho/rw - 1).max()
         rows.append(r)
     s = pd.DataFrame(rows)
     s['f_un'] = s.f_un.cummin()
     crossed = s[s.f_un < 0.01]
     Rx = crossed.R.iloc[0] if len(crossed) else np.inf
+    for q in ('shell_G', 'shell_rho'):
+        if q in s: s.loc[s.f_un < 0.01, q] = np.nan
     for i, r in s.iterrows():
         d = load(fs[int(r._k)]); t = r.t
         e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
@@ -462,7 +465,7 @@ def long1d(run, figdir, ndump=40):
             n1 = A/(Rsh*c)**2/rho0
             s.loc[i, 'bm_Eeff'] = Gsh2/(9*Eiso/(8*np.pi*A*c**2*Rsh*c))
             s.loc[i, 'R_sh/R_hot'] = Rsh*c/r.R
-            chi = (1 + 4*Gsh2)*(1 - e.x/Rsh)
+            chi = 1 + 4*Gsh2*(1 - e.x/Rsh)
             sw = e[(~e.ej) & e.hot & (chi > 1.2)]
             ch = chi[sw.index]
             bm = bm_wind(ch.values, Gsh2, n1)
@@ -470,10 +473,13 @@ def long1d(run, figdir, ndump=40):
                 m = ((ch >= lo) & (ch < hi)).values
                 for q in ('G', 'p', 'rho'):
                     s.loc[i, f'bm_{q}_{lo:g}'] = np.median(sw[q].values[m]/bm[q][m]) - 1 if m.sum() else np.nan
-            lc = np.log(ch.values)
-            s.loc[i, 'scatter_rho'] = _detrended_scatter(lc, np.log(sw.rho.values))
-            s.loc[i, 'scatter_p'] = _detrended_scatter(lc, np.log(sw.p.values))
-            s.loc[i, 'chi_CD'] = chi[e.index[e.ej].max()] if e.ej.any() else np.nan
+            chi_cd = chi[e.index[e.ej].max()] if e.ej.any() else np.inf
+            s.loc[i, 'chi_CD'] = chi_cd
+            # scatter away from the CD, whose density wall is structure (memory of the crossing), not noise
+            m = (ch < chi_cd/1.5).values
+            lc = np.log(ch.values[m])
+            s.loc[i, 'scatter_rho'] = _detrended_scatter(lc, np.log(sw.rho.values[m]))
+            s.loc[i, 'scatter_p'] = _detrended_scatter(lc, np.log(sw.p.values[m]))
     pd.set_option('display.width', 250); pd.set_option('display.max_columns', 40)
     f3 = lambda x: f'{x:.3g}'
     print(f'{run}: measured crossing R_x = {Rx:.3e} cm; {len(s)} dumps')
@@ -521,7 +527,7 @@ def long1d(run, figdir, ndump=40):
         for _, r in pick.iterrows():
             d = load(fs[int(r._k)]); e = d[d.j == d.j.min()].sort_values('x').reset_index(drop=True)
             jfs, Rsh, Gsh2 = _fs_bm(e)
-            chi = (1 + 4*Gsh2)*(1 - e.x/Rsh); n1 = A/(Rsh*c)**2/rho0
+            chi = 1 + 4*Gsh2*(1 - e.x/Rsh); n1 = A/(Rsh*c)**2/rho0
             m = (chi > 0.3) & (chi < 1e3)
             cc = np.logspace(0, 3, 200); bm = bm_wind(cc, Gsh2, n1)
             for a, q in zip(ax, ('G', 'p', 'rho')):
