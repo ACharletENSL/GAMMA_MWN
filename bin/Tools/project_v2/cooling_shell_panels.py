@@ -563,8 +563,8 @@ G_BREAKS = {  # table break -> quantity (MARK)
   ('SC', 1): {'low': 'm,ad', 'adf': 'm,l', 'hi': 'c,ad', 'top': 'c,l'}}
 G_LAB = {'c,ad': r'$\gamma_{\rm c{,}ad}$', 'm,ad': r'$\gamma_{\rm m{,}ad}$',
          'cFC': r'$\tilde{\gamma}_{\rm c}$', 'cSC': r'$\tilde{\gamma}_{\rm c}$',
-         'm,i': r'$\gamma_{\rm m}$', 'c,l': r'$\gamma_{\rm c{,}inj}$',
-         'm,l': r'$\gamma_{\rm m{,}inj}$'}
+         'm,i': r'$\gamma_{\rm m}$', 'c,l': r'$\gamma_{\rm c{,}f}$',
+         'm,l': r'$\gamma_{\rm m{,}f}$'}
 G_NUDGE = {'FC': {r'$-p_{\rm FC}$': 1., r'$-2$': 2., r'$-p$': -1.5, r'$-(p+1)$': -2.},
            'SC': {r'$-p$': 1.5, r'$-(p+1)$': -2.}}
 G_SLOPES = {'FC': ((-2./3., r'$-p_{\rm FC}$'), (-2., r'$-2$'), (-P, r'$-p$'),
@@ -638,8 +638,8 @@ def fig_distribution(outdir=OUTDIR, fname='cooling_shell_integrated.png', show=F
 
 # --- Fig. 5 ---------------------------------------------------------------------------
 U_LAB = {'c,ad': r"$\nu'_{\rm c{,}ad}$", 'm,ad': r"$\nu'_{\rm m{,}ad}$", 'cFC': r"$\nu'_{\rm c}$",
-         'cSC': r"$\nu'_{\rm c}$", 'm,i': r"$\nu'_{\rm m}$", 'c,l': r"$\nu'_{\rm c{,}inj}$",
-         'm,l': r"$\nu'_{\rm m{,}inj}$"}
+         'cSC': r"$\nu'_{\rm c}$", 'm,i': r"$\nu'_{\rm m}$", 'c,l': r"$\nu'_{\rm c{,}f}$",
+         'm,l': r"$\nu'_{\rm m{,}f}$"}
 U_NUDGE = {'FC': {r'$1/3$': 3.5, r'$b_{\rm FC}$': -1.5, r'$-1/2$': 2., r'$-(p-1)/2$': -1.}, 'SC': {}}
 U_SLOPES = {'FC': ((1./3., r'$1/3$'), (1./6., r'$b_{\rm FC}$'), (-.5, r'$-1/2$'),
                    (-(P - 1.)/2., r'$-(p-1)/2$'), (-P/2., r'$-p/2$')),
