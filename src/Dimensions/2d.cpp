@@ -288,7 +288,7 @@ void Grid::updateGhosts(int it, double t){
       }
     }
   }
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j)
   {
     for (int i = 0; i <= iLbnd[j]; ++i){
@@ -614,7 +614,7 @@ void Grid::regrid(){
   static const int coherent = getenv("GAMMA_COHERENT_REGRID") ? atoi(getenv("GAMMA_COHERENT_REGRID")) : 0;
   if (coherent){ regridCoherent(); return; }
 
-  #pragma omp parallel for
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jLbnd+1; j <= jRbnd-1; ++j){
     targetRegridVictims(j); // updating ismall and ibig
     for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){  // only active cells
@@ -670,13 +670,13 @@ void Grid::regridCoherent(){
   }
 
   std::vector<std::vector<int> > act(nj), cons(nj);
-  #pragma omp parallel for schedule(static)
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = j0; j <= j1; ++j){
     int n = iRbnd[j] - iLbnd[j] - 1;
     act[j].assign(n, skip_);
     for (int k = 0; k < n; ++k){ act[j][k] = checkCellForRegrid(j, iLbnd[j]+1+k); }
   }
-  #pragma omp parallel for schedule(static)
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = j0; j <= j1; ++j){
     if (head[j] != j) continue;                                    // one reduction per family
     cons[j] = act[j];
@@ -689,7 +689,7 @@ void Grid::regridCoherent(){
       }
     }
   }
-  #pragma omp parallel for schedule(static)
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = j0; j <= j1; ++j){
     const std::vector<int> &L = cons[head[j]];
     targetRegridVictims(j);
@@ -930,7 +930,7 @@ void Grid::merge(int j, int i){
 
 void Grid::movDir_ComputeLambda(){
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   // this needs to be done on all j tracks because we use the gradients later on
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]-1; ++i){
@@ -943,7 +943,7 @@ void Grid::movDir_ComputeLambda(){
 
 void Grid::updateKinematics(int it, double t){
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]-1; ++i){
       double v = VI * Itot[j][i].lS;
@@ -958,7 +958,7 @@ void Grid::updateKinematics(int it, double t){
 
 void Grid::computeFluxes(){
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
 
     // flux in MV direction (looping over interfaces)
@@ -985,7 +985,7 @@ void Grid::computeFluxes(){
 
   // flux in F1 direction (building the interfaces from neighbor ids)
   // resetting fluxes
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]; ++i){
       for (int s = 0; s < NUM_D; ++s){
@@ -997,7 +997,7 @@ void Grid::computeFluxes(){
   // uses grad_f1 of both tracks; computing them inside the flux loop below (as before) left
   // track j+1's from the previous call -- a substep old, and after a regrid not even the
   // same cells. Each call writes only its own cell's grad_f1, so this loop has no race.
-  #pragma omp parallel for schedule(static)
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]-1; ++j){
     for (int i = 0; i < ntrack[j]; ++i){ computeTransGradients(j,i); }
   }
@@ -1010,7 +1010,7 @@ void Grid::computeFluxes(){
   // serially: every cell accumulates its F1 fluxes in the same order (that of the serial
   // loop) whatever the thread count, so the result is bit-identical across thread counts.
   for (int parity = 0; parity < 2; ++parity){
-  #pragma omp parallel for schedule(static)
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = parity; j < nde_nax[F1]-1; j += 2){
     double jpos = Ctot[j][iLbnd[j]+1].G.x[F1] + Ctot[j][iLbnd[j]+1].G.dx[F1]/2.;
 
@@ -1120,14 +1120,14 @@ double Grid::collect_dt(){
 
 void Grid::update(double dt){
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jLbnd+1; j <= jRbnd-1; ++j){
     for (int i = 0; i < ntrack[j]-1; ++i){
       Itot[j][i].move(dt);
     }
   }
   // do not update border cells because can lead to non-physical states
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jLbnd+1; j <= jRbnd-1; ++j){
     for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){
       double xL = Itot[j][i-1].x[MV];
@@ -1146,7 +1146,7 @@ void Grid::update(double dt){
 void Grid::copyState0(){
   // Copies the current state of the grid into S0 for higher order time-stepping
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]; ++i){
       Cell *c = &Ctot[j][i];
@@ -1155,7 +1155,7 @@ void Grid::copyState0(){
     }
   }  
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < ntrack[j]-1; ++i){
       Interface *I = &Itot[j][i];
@@ -1170,7 +1170,7 @@ void Grid::copyState0(){
 void Grid::CellGeomFromInterfacePos(){
   // pos in F1 needs to already be updated
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 1; i < ntrack[j]-1; ++i){
       Cell *c = &Ctot[j][i];
@@ -1185,7 +1185,7 @@ void Grid::CellGeomFromInterfacePos(){
 
 void Grid::interfaceGeomFromCellPos(){
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jLbnd+1; j <= jRbnd-1; ++j){
     double xj = Ctot[j][iLbnd[j]+1].G.x[F1];
     for (int i = 0; i < ntrack[j]-1; ++i){
@@ -1230,7 +1230,7 @@ void Grid::apply(void (Cell::*func)()){
 
   // usage: grid.apply(&Cell::func_name);
   
-  #pragma omp parallel for   
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = 0; j < nde_nax[F1]; ++j){
     for (int i = 0; i < nde_nax[MV]; ++i){
       (Ctot[j][i].*func)();
@@ -1266,7 +1266,7 @@ void Grid::prim2cons(){
   int jL = 0; 
   int jR = nde_nax[F1];
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jL; j < jR; ++j){
     int iL = 0;
     int iR = ntrack[j];
@@ -1284,7 +1284,7 @@ void Grid::state2flux(){
   int jL = 0; 
   int jR = nde_nax[F1];
 
-  #pragma omp parallel for 
+  #pragma omp parallel for schedule(dynamic, 1)
   for (int j = jL; j < jR; ++j){
     int iL = 0;
     int iR = ntrack[j];

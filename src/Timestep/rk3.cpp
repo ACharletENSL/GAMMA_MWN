@@ -116,7 +116,7 @@
     update(dt);
     // do not evolve border cells because they are going to be copied anyways
     // and it can lead to non-physical states
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){
         Cell *c = &Ctot[j][i];
@@ -130,7 +130,7 @@
       }
     }
 
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]; i <= iRbnd[j]-1; ++i){
         Interface *I = &Itot[j][i];
@@ -143,7 +143,7 @@
 
     CellGeomFromInterfacePos();
 
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){
         Cell *c = &Ctot[j][i];
@@ -159,7 +159,7 @@
     prepForUpdate(it, t);
     update(dt);
 
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){
         Cell *c = &Ctot[j][i];
@@ -173,7 +173,7 @@
       }
     }
 
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]; i <= iRbnd[j]-1; ++i){
         Interface *I = &Itot[j][i];
@@ -186,7 +186,7 @@
 
     CellGeomFromInterfacePos();
 
-    #pragma omp parallel for 
+    #pragma omp parallel for schedule(dynamic, 1)
     for (int j = jLbnd+1; j <= jRbnd-1; ++j){
       for (int i = iLbnd[j]+1; i <= iRbnd[j]-1; ++i){
         Cell *c = &Ctot[j][i];
