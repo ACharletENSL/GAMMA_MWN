@@ -126,6 +126,9 @@ def fig_evolution(run, out, snaps):
     pre = s[(s.f_un > 0.2) & (s.f_un < 0.8)]
     post = s[s.R > 1.5*Rx_sim]
     sl = np.polyfit(np.log(post.R), np.log(post.G_FS**2), 1)[0]
+    late = s[s.R > s.R.max()/2]
+    sl_late = np.polyfit(np.log(late.R), np.log(late.G_FS**2), 1)[0]
+    print(f'  local dln Gamma_FS^2/dlnR over the last factor 2 in R ({late.R.min():.2e}-{late.R.max():.2e} cm): {sl_late:+.3f}')
     i_last = s.index[-1]
     print(f'evolution: crossing (f_un < 1%) at R_FS = {Rx_sim:.4e} cm, analytic c t_x = {c*tx:.4e} cm '
           f'({Rx_sim/(c*tx) - 1:+.4f}); planar {ct.R_cross_an:.3e}')
@@ -178,6 +181,9 @@ def fig_crossing(run, out, R_list):
         sp = ct.shock_profile(e)
         a3, a2 = an['shocked ejecta'], an['shocked wind']
         nsw = ((~e.ej) & e.hot).sum(); nse = (e.ej & (e.p/e.rho > 100*ct.Theta0)).sum()
+        if not sp:
+            print(f'crossing R={t*c:.2e} cm: shocked layers too thin for the 3-cell probes; cells: shocked ejecta {nse}, shocked wind {nsw}')
+            continue
         print(f'crossing R={t*c:.2e} cm: sim/self-similar - 1: Gamma RS {sp["G_RS"]/a3[2][0]-1:+.3f} CD {sp["G_CD"]/a3[2][-1]-1:+.3f} '
               f'FS {sp["G_FS"]/a2[2][-1]-1:+.3f}; p RS {sp["p_RS"]/a3[3][0]-1:+.3f} CD {sp["p_CD"]/a3[3][-1]-1:+.3f} FS {sp["p_FS"]/a2[3][-1]-1:+.3f}; '
               f'cells: shocked ejecta {nse}, shocked wind {nsw}')
