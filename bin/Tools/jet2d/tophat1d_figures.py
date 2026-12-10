@@ -97,7 +97,7 @@ def fig_evolution(run, out, snaps):
     tx = t0 + ct.D0/(c*(b(ct.G0) - sol['bRS']))         # analytic crossing (constant RS speed)
     Rx_sim = s.R[s.f_un < 0.01].iloc[0]
     G_FS_ss = sol['GCD']/sol['GCD_GFSdown']
-    fig, ax = plt.subplots(3, 1, figsize=(3.5, 6.2), sharex=True, gridspec_kw=dict(height_ratios=(1.4, 1, 1)))
+    fig, ax = plt.subplots(1, 3, figsize=(7.1, 2.5), sharex=True)
     m = s.R.notna()
     # Gamma
     a_ = ax[0]
@@ -121,13 +121,13 @@ def fig_evolution(run, out, snaps):
     # energy
     a_ = ax[2]
     a_.loglog(s.R[m], np.maximum(-s.dE[m], 1e-9), '.', ms=2.5, c=COL_SIM)
-    a_.set_ylabel(r'$1 - E/E_0$'); a_.set_xlabel(r'$R_{\rm FS}$ [cm]')
+    a_.set_ylabel(r'$1 - E/E_0$')
     a_.set_ylim(1e-8, 3e-2)
     for a_ in ax:
         a_.axvline(Rx_sim, c='0.6', lw=0.6, ls=':')
         for R in snaps: a_.axvline(R, ymin=0.96, ymax=1, c='k', lw=0.8)
-        a_.set_xlim(1e12, 2e16)
-    fig.tight_layout(h_pad=0.3); fig.savefig(os.path.join(out, 'fig_evolution.pdf')); plt.close(fig)
+        a_.set_xlim(1e12, 2e16); a_.set_xlabel(r'$R_{\rm FS}$ [cm]')
+    fig.tight_layout(w_pad=1.0); fig.savefig(os.path.join(out, 'fig_evolution.pdf')); plt.close(fig)
     pre = s[(s.f_un > 0.2) & (s.f_un < 0.8)]
     post = s[s.R > 1.5*Rx_sim]
     sl = np.polyfit(np.log(post.R), np.log(post.G_FS**2), 1)[0]
