@@ -177,7 +177,7 @@ def fig_crossing(run, out, R_list):
             a_.plot([yRSp, 0], [va, va], '--', c='0.35', lw=0.7, zorder=1)
             a_.plot([0, yFSp], [vb, vb], '--', c='0.35', lw=0.7, zorder=1)
             a_.plot(y[win], e[col][win], 'o', ms=1.6, mfc='none', mew=0.5, c=COL_SIM, zorder=2)
-            a_.set_yscale('log'); a_.set_xlim(2.2*yRS, 1.8*yFS)
+            a_.set_yscale('linear' if col == 'G' else 'log'); a_.set_xlim(2.2*yRS, 1.8*yFS)
             if k == 0: a_.set_ylabel(lab)
         ax[2, k].set_xlabel(r'$(r - r_{\rm CD})\,2\Gamma_{\rm CD}^2/t$')
         ax[0, k].text(0.96, 0.94, sci(t*c), transform=ax[0, k].transAxes, ha='right', va='top')
@@ -225,13 +225,13 @@ def fig_bm(run, out, R_list):
             a_.plot(chi[sw], e[col][sw], 'o', ms=1.6, mfc='none', mew=0.5, c=COL_SIM, zorder=2)
             a_.plot(chi[ej], e[col][ej], 'o', ms=1.6, mfc='none', mew=0.5, c=COL_RS, zorder=2)
             a_.axvline(chi_cd, c='0.6', lw=0.6, ls=':')
-            a_.set_xscale('log'); a_.set_yscale('log'); a_.set_xlim(0.9, 60)
+            a_.set_xscale('log'); a_.set_yscale('linear' if col == 'G' else 'log'); a_.set_xlim(0.9, 60)
             if k == 0: a_.set_ylabel(lab)
         ax[2, k].set_xlabel(r'$\chi = 1 + 4\Gamma_{\rm sh}^2(1 - r/R_{\rm sh})$')
         ax[0, k].text(0.96, 0.94, sci(Rsh*c), transform=ax[0, k].transAxes, ha='right', va='top')
         for row, col in enumerate(('rho', 'G', 'p')):
             v = e[col][sw]
-            ax[row, k].set_ylim(v.min()/(3 if col != 'G' else 1.3), v.max()*(10 if col != 'G' else 1.25))
+            ax[row, k].set_ylim((v.min()/3, v.max()*10) if col != 'G' else (0, 1.1*v.max()))
         # shape residuals in chi bins (measured Gamma_sh)
         res = []
         for lo, hi in ((1.2, 3.), (3., 10.)):
