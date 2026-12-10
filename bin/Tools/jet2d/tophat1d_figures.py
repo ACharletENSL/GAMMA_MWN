@@ -40,6 +40,11 @@ def axis_track(f):
     return d[d.j == d.j.min()].sort_values('x').reset_index(drop=True), float(d.t.iloc[0])
 
 
+def sci(x):
+    m, e = f'{x:.1e}'.split('e')
+    return rf'$R = {m}\times10^{{{int(e)}}}\,\mathrm{{cm}}$'
+
+
 def nearest(ts, R):
     return int(np.argmin(abs(ts*c - R)))
 
@@ -175,9 +180,11 @@ def fig_crossing(run, out, R_list):
             a_.set_yscale('log'); a_.set_xlim(2.2*yRS, 1.8*yFS)
             if k == 0: a_.set_ylabel(lab)
         ax[2, k].set_xlabel(r'$(r - r_{\rm CD})\,2\Gamma_{\rm CD}^2/t$')
-        ax[0, k].text(0.04, 0.06, rf'$R = {t*c/10**np.floor(np.log10(t*c)):.1f}\times10^{{{int(np.floor(np.log10(t*c)))}}}$ cm',
-                      transform=ax[0, k].transAxes)
+        ax[0, k].text(0.96, 0.94, sci(t*c), transform=ax[0, k].transAxes, ha='right', va='top')
         ax[1, k].set_ylim(80, 230)
+        sh = win & (e.p/e.rho > 10*ct.Theta0)                    # shocked layers
+        ax[0, k].set_ylim(e.rho[win].min()/3, 30*e.rho[sh].max())
+        ax[2, k].set_ylim(e.p[sh].min()/30, 3*e.p[sh].max())
         sp = ct.shock_profile(e)
         a3, a2 = an['shocked ejecta'], an['shocked wind']
         nsw = ((~e.ej) & e.hot).sum(); nse = (e.ej & (e.p/e.rho > 100*ct.Theta0)).sum()
@@ -209,7 +216,8 @@ def fig_bm(run, out, R_list):
         sw = (~e.ej) & (e.index <= jfs) & (chi >= 1)
         ej = e.ej & (chi < 60)
         xs = np.logspace(0, np.log10(60), 200)
-        bm, bmE = ct.bm_wind(xs, Gsh2, n1), ct.bm_wind(xs*GshE2/Gsh2, GshE2, n1)
+        bm = ct.bm_wind(xs, Gsh2, n1)
+        bmE = ct.bm_wind(1 + GshE2/Gsh2*(xs - 1), GshE2, n1)     # same r, Gamma_sh from E_iso
         for row, (col, lab) in enumerate((('rho', r"$\rho'/\rho'_0$"), ('G', r'$\Gamma$'), ('p', r"$p/\rho'_0c^2$"))):
             a_ = ax[row, k]
             a_.plot(xs, bm[col], '-', c=COL_FS, lw=1.1, zorder=1)
@@ -220,8 +228,10 @@ def fig_bm(run, out, R_list):
             a_.set_xscale('log'); a_.set_yscale('log'); a_.set_xlim(0.9, 60)
             if k == 0: a_.set_ylabel(lab)
         ax[2, k].set_xlabel(r'$\chi = 1 + 4\Gamma_{\rm sh}^2(1 - r/R_{\rm sh})$')
-        ax[0, k].text(0.04, 0.06, rf'$R = {Rsh*c/10**np.floor(np.log10(Rsh*c)):.1f}\times10^{{{int(np.floor(np.log10(Rsh*c)))}}}$ cm',
-                      transform=ax[0, k].transAxes)
+        ax[0, k].text(0.96, 0.94, sci(Rsh*c), transform=ax[0, k].transAxes, ha='right', va='top')
+        for row, col in enumerate(('rho', 'G', 'p')):
+            v = e[col][sw]
+            ax[row, k].set_ylim(v.min()/(3 if col != 'G' else 1.3), v.max()*(10 if col != 'G' else 1.25))
         # shape residuals in chi bins (measured Gamma_sh)
         res = []
         for lo, hi in ((1.2, 3.), (3., 10.)):
