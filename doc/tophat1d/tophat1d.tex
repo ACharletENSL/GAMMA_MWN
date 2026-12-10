@@ -1,0 +1,267 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[round]{natbib}
+\usepackage[section]{placeins}
+
+\newcommand{\Gsh}{\Gamma_{\rm sh}}
+\newcommand{\GCD}{\Gamma_{\rm CD}}
+\newcommand{\Eiso}{E_{\rm iso}}
+\newcommand{\cm}{\,\mathrm{cm}}
+\newcommand{\gcc}{\,\mathrm{g\,cm^{-3}}}
+
+\title{A relativistic shell in a wind with GAMMA, in 1D:\\ from the first contact to Blandford--McKee deceleration}
+\author{A. Charlet}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Purpose}
+We follow, in a single run, a cold relativistic shell coasting into a stellar wind, over four decades in radius:
+\begin{itemize}
+  \item the formation of the reverse and forward shocks (RS, FS);
+  \item the self-similar phase while the RS crosses the shell;
+  \item the transition after crossing;
+  \item the approach to the Blandford--McKee (BM76) self-similar deceleration.
+\end{itemize}
+Each phase is compared with its analytic solution.
+
+The run uses GAMMA's pure 1D spherical path \citep{Ayache2022}. The same problem file also runs in GAMMA's 2D $(r,\theta)$ path, which is the set-up of the structured jet.
+
+\section{Set-up and initial conditions}
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Isotropic-equivalent kinetic energy & $\Eiso$ & $10^{53}$ erg \\
+Shell Lorentz factor & $\Gamma_0$ & 200 \\
+Shell duration, width & $T$, $\Delta_0 = cT$ & 1 s, $3.00\times10^{10}\cm$ \\
+Initial radius of the shell's inner edge & $R_0$ & $10^{12}\cm$ \\
+Shell temperature & $\Theta_0 = p/\rho' c^2$ & $5\times10^{-5}$ (cold) \\
+Wind & $\rho_w = A r^{-2}$, $A = 5\times10^{11} A_*\,\mathrm{g\,cm^{-1}}$ & $A_* = 1$ \\
+Wind temperature & $p_w/\rho_w c^2$ & $10^{-5}$ (cold) \\
+Shell comoving density at $R_0$ & $\rho'_0$ & $7.42\times10^{-9}\gcc$ \\
+Comoving density contrast & $f = \rho'_4/\rho_1 = \rho'_0R_0^2/A$ & $1.48\times10^4$, constant in $r$ \\
+Thin-shell deceleration radius & $R_{\rm dec} = \Eiso/(4\pi Ac^2\Gamma_0^2)$ & $4.43\times10^{14}\cm$ \\
+\bottomrule
+\end{tabular}
+\caption{Physical parameters.}
+\label{tab:phys}
+\end{table}
+
+\paragraph{The shell} occupies $[R_0, R_0+\Delta_0]$ and moves at $\Gamma_0$. Its comoving density is $\rho' = \rho'_0 (R_0/r)^2$, so a coasting shell keeps it. Its pressure is $p = \Theta_0\rho' c^2$.
+
+$\rho'_0$ is set so that the lab-frame energy of the shell (rest mass excluded) is exactly $\Eiso$, with the Taub--Mathews enthalpy $h = \tfrac52\Theta + \sqrt{\tfrac94\Theta^2 + 1}$:
+\[
+\rho'_0 = \frac{\Eiso}{4\pi R_0^2\Delta_0 c^2\left(\Gamma_0^2 h_0 - \Theta_0 - \Gamma_0\right)}.
+\]
+
+\paragraph{The wind} at rest fills a buffer of $0.05\,R_0$ ahead of the shell (Fig.~\ref{fig:ic}).
+
+\paragraph{Shell regime.} The shell is thick: $T$ exceeds the thin-shell deceleration time $R_{\rm dec}/(2\Gamma_0^2c) = 0.18$~s. The RS therefore becomes mildly relativistic, and the density contrast $f$ is independent of radius in a wind. The shocked structure is then self-similar, with constant Lorentz factors, until the RS has crossed the shell.
+
+\begin{figure}[!htbp]
+\centering\includegraphics[width=\textwidth]{figs/fig_ic.pdf}
+\caption{Initial conditions at $t_0 = R_0/c$: Lorentz factor, comoving density and pressure across the shell and the wind buffer.}
+\label{fig:ic}
+\end{figure}
+
+\section{Numerical method and parameters}
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{@{}p{0.33\textwidth}p{0.62\textwidth}@{}}
+\toprule
+Code & GAMMA, pure 1D spherical path (\texttt{1d.cpp}, \texttt{spherical1D}) \\
+Mesh & moving, interfaces at the contact speed \\
+Riemann solver, reconstruction, time integration & HLLC; piecewise linear (minmod); RK3 \\
+Equation of state & Taub--Mathews \\
+CFL number & 0.2 \\
+Shell cells & $N_{\rm sh} = 100$ uniform, $\delta r_0 = \Delta_0/N_{\rm sh} = 3.0\times10^8\cm$ \\
+Wind buffer & 20 uniform cells over $0.05\,R_0$ \\
+Maximum cell number & 1500 \\
+Ejecta regrid & target $\max(\delta r_0,\ r_{\rm out}\,\delta\theta_{\rm reg}\,\Gamma^{-3/2})$; split above $3\times$, merge below $0.15\times$ the target \\
+Wind regrid (shocked, or within $0.1\,r$ of the outer edge) & $S = \delta r\,\Gamma^{3/2}/(r_{\rm out}\delta\theta_{\rm reg})$; split $S>3$, merge $S<0.03$; $\delta\theta_{\rm reg} = \pi/2000$ \\
+Deeper static wind & $\delta r \in [0.5, 2]\times 0.05\,r$ \\
+Outer boundary & face pushed at $1.05\,c$; ghost cells reset to the exact wind \\
+Inner boundary & face at the fluid velocity of the first cell; ghost cells near vacuum ($\rho\times10^{-4}$, cold) \\
+Pressure floor & $10^{-16}\rho'_0c^2$ \\
+Time span & $t_0 = R_0/c = 33.36$ s to $5\times10^5$ s ($R = 10^{12} \to 1.5\times10^{16}\cm$) \\
+Output & logarithmic, $\Delta\log_{10}t = 0.01$ (419 snapshots) \\
+Cost & $5.7\times10^5$ iterations, 858 s on 2 cores (AMD EPYC 9745) \\
+Cell count & 120 initially; $\simeq 400$ while the RS crosses; 1078 at the end \\
+\bottomrule
+\end{tabular}
+\caption{Numerical parameters. $r_{\rm out}$ is the radius of the outermost cell.}
+\label{tab:num}
+\end{table}
+
+\section{Code modifications}
+The run needed the following additions to GAMMA. Each is given in its final form, with the reason it is required.
+
+\begin{enumerate}
+\item \textbf{Problem file} \path{src/Initial/Jets/TopHatWind.cpp}. It contains:
+  \begin{itemize}
+    \item the set-up of Table~\ref{tab:phys}, with the exact $\Eiso$ normalisation;
+    \item the boundaries and regridding rules below;
+    \item logarithmic output.
+  \end{itemize}
+  The file compiles for both the 1D and 2D paths: grid accessors hide the 2D track index, and the angular lines are compiled only in 2D. The run presented here is built with \path{hpc/tests2d/build.sh} and \texttt{GEOMETRY spherical1D}.
+
+\item \textbf{Outer boundary.} The outer face moves at $1.05\,c$, so the domain stays ahead of the FS. Its ghost cells are reset at every step to the unperturbed wind at their radius. The default outflow copy would otherwise feed the state of the last cell into the domain through the moving face.
+
+\item \textbf{Inner ghost cells near vacuum} (density $\times10^{-4}$, cold). Behind the shell there is essentially vacuum. Once the RS has heated the tail of the shell, a copy of that tail would act as a piston doing $p\,{\rm d}V$ work on the domain.
+
+\item \textbf{Inner face at the fluid velocity of the first cell.} GAMMA moves each face at its contact speed. Against near-vacuum ghosts, that speed is the backward vacuum front of the hot tail, close to $-c$, so the domain would stretch backwards without bound. Following the fluid instead lets material slower than the face leave the domain.
+
+\item \textbf{Ejecta regridding.} The target size is $\max(\delta r_0,\ r_{\rm out}\delta\theta_{\rm reg}\Gamma^{-3/2})$.
+  \begin{itemize}
+    \item While the shell coasts, the second term is far below $\delta r_0$, so the shell keeps its Lagrangian cells.
+    \item Once the shell decelerates, the second term (the GAMMA score) takes over and the cells coarsen.
+  \end{itemize}
+  A fixed $\delta r_0$ would leave the tail's small cells setting the time step.
+
+\item \textbf{Wind regridding.} It uses the GAMMA score $S = \delta r\,\Gamma^{3/2}/(r_{\rm out}\delta\theta_{\rm reg})$ \citep{Ayache2022}. It applies to the shocked wind and to the wind within $0.1\,r$ of the outer edge, where cells are flagged as shocked if $p > 1.5\,p_w$ or $\Gamma > 1.001$. There are two departures from the paper's set-up:
+  \begin{itemize}
+    \item \emph{No refinement factor ahead of the FS} (paper: $S\times10$ in the 10 cells ahead).
+    \item \emph{Merge threshold $0.03$ instead of $0.1$.} A strong shock compresses a wind cell by $4\Gamma^2$ in the lab frame, which divides its score by $4\Gamma^{1/2}\approx40$ at $\Gamma\approx100$. Cells split at $S\simeq1.5$--3 therefore come out of the FS at $S\simeq0.04$--$0.075$: below $0.1$, so every swept cell would be merged just behind the shock, where the gradients are steepest.
+  \end{itemize}
+  At $0.03$ the shocked wind keeps its Lagrangian cells. Each cell then records the radius at which it was shocked, to within $0.25\%$ while the RS crosses and $0.5\%$ during deceleration (the width of the numerically smeared FS). The price is about 280 shocked-wind cells during crossing and about 1000 at $1.5\times10^{16}\cm$.
+\end{enumerate}
+
+\section{Analytic expectations}
+\paragraph{Coasting.} Ahead of the RS the shell keeps $\Gamma = \Gamma_0$ and $\rho' = \rho'_0(R_0/r)^2$. The wind ahead of the FS stays at rest.
+
+\paragraph{RS crossing.} We use the self-similar thick-shell solution with constant shock Lorentz factors.
+\begin{itemize}
+  \item \emph{Shocked ejecta:} the \citet{NS06} formalism, adapted to a cold shell at a single $\Gamma_0$ (no velocity gradient). The jumps use the \citet{KG03} adiabatic index $\hat\gamma = (4 + 1/\Gamma_{\rm rel})/3$.
+  \item \emph{Shocked wind:} the \citet{BM76} $k=2$ solution.
+  \item Velocity and pressure continuity at the contact discontinuity (CD) fix the solution.
+\end{itemize}
+It gives (\texttt{bin/Tools/jet2d/rs\_selfsimilar.py}):
+\begin{itemize}
+  \item the relative Lorentz factor across the RS, $\Gamma_{34} = 1.152$;
+  \item $\Gamma = 116.0$ behind the RS, $\GCD = 106.6$ at the contact and $100.3$ behind the FS;
+  \item $p_{\rm CD}/p_{\rm RS} = 1.335$ and $p_{\rm FS}/p_{\rm RS} = 2.070$.
+\end{itemize}
+
+The RS moves through the shell at a constant speed, so the unshocked fraction of the shell's rest mass falls linearly in time:
+\[
+f_{\rm un} = 1 - \frac{t - t_0}{t_\times - t_0}, \qquad R_\times \simeq ct_\times = 7.62\times10^{14}\cm.
+\]
+For comparison, the usual estimate with uniform shocked layers (\emph{planar}) gives $\Gamma = 96.6$ for both layers and $R_\times = 4.34\times10^{14}\cm$.
+
+\paragraph{Deceleration.} Once the energy is in the shocked wind, the flow tends to the BM76 $k=2$ solution, with shock Lorentz factor $\Gsh^2 = 9E/(8\pi Ac^2R)$:
+\[
+\Gamma^2 = \frac{\Gsh^2}{2\chi},\qquad p = \frac23\,\rho_1\Gsh^2c^2\chi^{-3/2},\qquad \rho' = 2\sqrt2\,\rho_1\Gsh\chi^{-1},\qquad \chi = 1 + 4\Gsh^2\left(1 - \frac{r}{R_{\rm sh}}\right),
+\]
+with $\rho_1$ the wind density at $R_{\rm sh}$. With constant $E = \Eiso$, this gives $\Gsh\propto R^{-1/2}$.
+
+\section{Results}
+\subsection{Global evolution}
+\begin{figure}[!htbp]
+\centering\includegraphics[width=0.48\textwidth]{figs/fig_evolution.pdf}
+\caption{Evolution with the FS radius:
+(top) Lorentz factor at the contact (red) and just behind the FS (blue), with the self-similar values while the RS crosses (solid) and the BM76 value for $\Eiso$ (dashed);
+(middle) unshocked fraction of the shell, with the analytic linear decline (red);
+(bottom) energy lost from the domain.
+The dotted line marks the end of RS crossing; the ticks at the top mark the snapshots of Figs.~\ref{fig:crossing} and \ref{fig:bm}.}
+\label{fig:evolution}
+\end{figure}
+
+Figure~\ref{fig:evolution} summarises the run.
+
+\paragraph{Ahead of the shocks.} The unshocked shell keeps $\Gamma_0$ to $1.3\times10^{-4}$ and its coasting density to $\lesssim 2\times10^{-3}$. The wind ahead of the FS stays at rest: $\Gamma - 1 \le 2\times10^{-7}$, density within $\simeq1\%$.
+
+\paragraph{Crossing.} $f_{\rm un}$ follows the analytic decline throughout. The RS leaves the shell ($f_{\rm un} < 1\%$) at $R = 7.59\times10^{14}\cm$, against $7.54\times10^{14}\cm$ predicted for the same threshold ($+0.6\%$). The planar estimate is $43\%$ short.
+
+While $20$--$80\%$ of the shell is unshocked, the median values are:
+\begin{itemize}
+  \item $\GCD = 107.0$ (self-similar: 106.6);
+  \item $\Gamma = 100.7$ behind the FS (100.3).
+\end{itemize}
+
+\paragraph{Energy.} The domain loses $6\times10^{-6}$ of its energy by $10^{13}\cm$ and $2.7\times10^{-5}$ by $6\times10^{14}\cm$. At crossing, $0.65\%$ leaves through the inner face with the hot tail, which expands backwards into the near-vacuum. Energy is then conserved to $6\times10^{-5}$ up to $1.5\times10^{16}\cm$.
+
+\subsection{Reverse-shock crossing}
+\begin{figure}[!htbp]
+\centering\includegraphics[width=\textwidth]{figs/fig_crossing.pdf}
+\caption{Profiles while the RS crosses the shell, in the similarity coordinate $(r - r_{\rm CD})\,2\GCD^2/t$ (CD at 0). Simulation: circles. Self-similar solution: shocked ejecta (red), shocked wind (blue), unshocked shell and wind (grey). Planar uniform layers: dashed.}
+\label{fig:crossing}
+\end{figure}
+
+Figure~\ref{fig:crossing} compares four epochs with the self-similar solution; Table~\ref{tab:ss} gives the residuals.
+
+\paragraph{At $10^{13}\cm$} the RS has swept only $1.5\%$ of the shell, i.e. two shell cells, and the structure is still forming.
+
+\paragraph{From $10^{14}\cm$ on,} the run reproduces the non-uniform self-similar structure:
+\begin{itemize}
+  \item the gradient of $\Gamma$ from 116 behind the RS to 100 behind the FS;
+  \item the pressure rising towards the FS.
+\end{itemize}
+The planar layers miss both.
+
+\paragraph{Residuals.} $\Gamma$ is reproduced to $\le2.5\%$ at all three probes, and the pressure at the contact to $\le2.2\%$. The pressure behind the RS relaxes from $+9\%$ to $+3\%$. Behind the FS the pressure is $4$--$8\%$ low: the FS is smeared over about nine upstream cells, a width of $\simeq2.5\times10^{-3}R$.
+
+\paragraph{Resolution.} The shocked layers hold 12 to 27 cells of shocked ejecta and about 280 cells of shocked wind. The shocked-wind density scatters by $0.6$--$2.4\%$ about the solution.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+$R$ [cm] & $\Gamma_{\rm RS}$ & $\GCD$ & $\Gamma_{\rm FS}$ & $p_{\rm RS}$ & $p_{\rm CD}$ & $p_{\rm FS}$ \\
+\midrule
+$1.0\times10^{14}$ & $-0.025$ & $+0.008$ & $-0.019$ & $+0.089$ & $-0.014$ & $-0.066$ \\
+$3.0\times10^{14}$ & $-0.009$ & $+0.011$ & $-0.000$ & $+0.028$ & $+0.009$ & $-0.042$ \\
+$6.0\times10^{14}$ & $-0.008$ & $+0.005$ & $-0.025$ & $+0.032$ & $-0.022$ & $-0.082$ \\
+\bottomrule
+\end{tabular}
+\caption{Simulation/self-similar $-\,1$, from three-cell means just behind the RS, on both sides of the CD, and just behind the FS.}
+\label{tab:ss}
+\end{table}
+
+\subsection{After crossing: approach to BM76}
+\begin{figure}[!htbp]
+\centering\includegraphics[width=\textwidth]{figs/fig_bm.pdf}
+\caption{Profiles after RS crossing against $\chi$, with the shock set at the steepest $\Gamma$ drop. Simulation: shocked wind (black) and ejecta (red); the dotted line is the CD. BM76 $k=2$ with the measured $\Gsh$ (solid) and with $\Gsh$ from $\Eiso$ (dashed).}
+\label{fig:bm}
+\end{figure}
+
+\paragraph{Transition.} At crossing the shocked wind carries only a third of the energy: $E_{\rm eff}/\Eiso = 0.33$ at $1.3\times10^{15}\cm$, where $E_{\rm eff}$ is the energy implied by the measured $\Gsh$. The shocked shell keeps pushing on it. The forward shock therefore stays at $\Gamma\simeq100$ until $\sim2\times10^{15}\cm$ (Fig.~\ref{fig:evolution}), and the profiles are far from BM76 (Fig.~\ref{fig:bm}, first column).
+
+\paragraph{Approach to BM76.} The transfer then proceeds: $E_{\rm eff}/\Eiso = 0.69$, $0.78$ and $0.81$ at $3\times10^{15}$, $10^{16}$ and $1.5\times10^{16}\cm$. Over the last factor of two in radius, ${\rm d}\ln\Gsh^2/{\rm d}\ln R = -0.89$, against $-1$ at constant energy.
+
+The profile shape, with the measured $\Gsh$, approaches BM76 from the shock inwards. At $1.5\times10^{16}\cm$:
+\begin{itemize}
+  \item for $1.2<\chi<3$, $\Gamma$, $p$ and $\rho'$ are within $+4\%$, $+6\%$ and $+6\%$;
+  \item for $3<\chi<10$, they are within $+13\%$, $+19\%$ and $+25\%$.
+\end{itemize}
+The flatter profile deep in the shocked wind is the shocked ejecta still pushing, consistent with $E_{\rm eff}<\Eiso$. The run thus follows the flow into the BM76 regime without reaching its asymptote by $1.5\times10^{16}\cm$. The shocked-wind density scatters by $0.7$--$2\%$ about the profile.
+
+\subsection{Consistency with the 2D path}
+The same problem file, run in GAMMA's 2D $(r,\theta)$ path with a single angular cell ($\theta\in[0,0.01]$), reproduces this run:
+\begin{itemize}
+  \item shock and contact radii agree to $\le10^{-4}$;
+  \item the crossing radius agrees to $10^{-5}$;
+  \item $\GCD$ during crossing: 107.01 against 107.02;
+  \item the median profile differences over the shocked layers are $\le 8\times10^{-4}$ in $\Gamma$, $\le 6\times10^{-3}$ in $\rho'$ and $\le 2\times10^{-3}$ in $p$, at all epochs;
+  \item the spurious transverse velocity stays at $1.3\times10^{-5}c$.
+\end{itemize}
+
+\section{Limitations}
+\begin{itemize}
+  \item The FS is captured over about nine cells. The pressure just behind it is $4$--$8\%$ below the self-similar value, and this width sets the onset-radius resolution of the shocked wind ($0.25$--$0.5\%$).
+  \item By $1.5\times10^{16}\cm$ the shocked wind carries $81\%$ of $\Eiso$. The BM76 asymptote is approached, but not reached.
+  \item $0.65\%$ of the energy leaves through the inner boundary with the shell's tail at crossing.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem[Ayache et al.(2022)]{Ayache2022} Ayache, E.~H., van Eerten, H.~J., \& Eardley, R.~W. 2022, MNRAS, 510, 1315
+\bibitem[Blandford \& McKee(1976)]{BM76} Blandford, R.~D., \& McKee, C.~F. 1976, Phys.\ Fluids, 19, 1130
+\bibitem[Kumar \& Granot(2003)]{KG03} Kumar, P., \& Granot, J. 2003, ApJ, 591, 1075
+\bibitem[Nakamura \& Shigeyama(2006)]{NS06} Nakamura, K., \& Shigeyama, T. 2006, ApJ, 645, 431
+\end{thebibliography}
+
+\end{document}
