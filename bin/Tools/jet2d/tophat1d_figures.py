@@ -1,5 +1,5 @@
 """
-Figures of the 1D TopHatWind note (doc/tophat1d): a cold shell (E_iso = 1e53 erg, Gamma_0 = 200,
+Figures of the 1D TopHatWind note (~/Science/ARCO/GAMMA_jet/tophat1d, outside the repository): a cold shell (E_iso = 1e53 erg, Gamma_0 = 200,
 Delta_0 = c x 1 s, R_0 = 1e12 cm) coasting into an A_* = 1 wind, followed from the first contact
 to Blandford-McKee deceleration in one run.
 
