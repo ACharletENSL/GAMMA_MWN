@@ -6,7 +6,8 @@
 # e.g. build.sh jet2d-base isen_base Tests/isen2D cartesian rel_cart IDEAL_EOS_ '(5./3.)' 0.2
 #
 # The tree at <ref> is exported (git archive) into $G2D/build/<tag>; the 2D configuration
-# (NUM_D 2, DIMENSIONS 2d, IO text2d, the geometry/hydro/EOS/CFL given) is applied to
+# (NUM_D 2, DIMENSIONS 2d, IO text2d; NUM_D 1, 1d, text1d for GEOMETRY spherical1D; the
+# geometry/hydro/EOS/CFL given) is applied to
 # THAT copy only, so the branch keeps the 1D Makefile/environment.h that setup.py drives.
 # make -B always: the Makefile tracks no header dependencies.
 # <tests_ref>: take src/Initial from that ref instead, so a baseline code (<ref>) runs
@@ -27,15 +28,18 @@ if [ -n "$tref" ]; then
   rev="$rev+tests@$(git -C "$REPO" rev-parse --short "$tref")"
 fi
 
+# GEOMETRY spherical1D builds GAMMA's pure 1D path (1d.cpp, text1d); anything else the 2D one
+case "$geom" in *1D) nd=1 ;; *) nd=2 ;; esac
+
 cd "$B"
 sed -i -E \
   -e "s|^(INITIAL *= *).*|\1$init|" \
   -e "s|^(GEOMETRY *= *).*|\1$geom|" \
   -e "s|^(HYDRO *= *).*|\1$hydro|" \
-  -e "s|^(DIMENSIONS *= *).*|\12d|" \
-  -e "s|^(IO *= *).*|\1text2d|" Makefile
+  -e "s|^(DIMENSIONS *= *).*|\1${nd}d|" \
+  -e "s|^(IO *= *).*|\1text${nd}d|" Makefile
 sed -i -E \
-  -e "s|^(#define NUM_D +)[0-9]+|\12|" \
+  -e "s|^(#define NUM_D +)[0-9]+|\1$nd|" \
   -e "s|^(#define GAMMA_ +).*|\1$gma|" \
   -e "s|^(#define EOS_ +)[A-Z_]+|\1$eos|" \
   -e "s|^(#define CFL_ +)[0-9.eE+-]+|\1$cfl|" src/environment.h

@@ -118,6 +118,9 @@ def dumps(run):
 
 def load(f):
     d = pd.read_csv(f, sep=' ')
+    pure1d = 'j' not in d.columns              # text1d dump (pure 1D build): t nact i x dx dlx rho vx p D sx tau trac Sd
+    if pure1d:
+        d['j'] = 0; d['y'] = 0.; d['dy'] = 0.; d['vy'] = 0.; d['sy'] = 0.
     d['G'] = 1./np.sqrt(1. - d.vx**2 - d.vy**2)
     rw = A/(d.x*c)**2/rho0
     # shocked: p > 1e3 p_wind or Gamma > 1.05 (1.5 p_wind is passed by numerical heating of the
@@ -125,8 +128,10 @@ def load(f):
     d['hot'] = (d.p > 1e3*eta_w*rw) | (d.G > 1.05)
     d['ej'] = d.trac > 0.5
     d['shej'] = d.ej & (d.p/d.rho > 100*Theta0)
-    # cell volume (ls^3), full sphere factor 2 pi over phi
-    d['dV'] = 2*np.pi/3*((d.x + d.dx/2)**3 - (d.x - d.dx/2)**3)*(np.cos(d.y - d.dy/2) - np.cos(d.y + d.dy/2))
+    # cell volume (ls^3), full sphere factor 2 pi over phi; pure 1D: the whole sphere
+    shell = (d.x + d.dx/2)**3 - (d.x - d.dx/2)**3
+    d['dV'] = 4*np.pi/3*shell if pure1d else 2*np.pi/3*shell*(np.cos(d.y - d.dy/2) - np.cos(d.y + d.dy/2))
+    d.attrs['pure1d'] = pure1d
     return d
 
 
@@ -608,6 +613,87 @@ def front_table(runs, R_list=(3e13, 1e14, 3e14, 3e15, 1e16), nd=5):
             print(f'  {a.R:.2e} {a.q:3.1f} {a["T"]:9.3g} {a.Gd:7.1f} | {a.ramp_R:.2e} {a.ramp_layer:9.3f} {a.n_ramp:5.1f}  | {a.dT_ramp:.1e} {a.dT_front:.1e}  {a.dT_med:.1e}/{a.dT_max:.1e} | {a.n_wind:5.0f} {a.n_recent:5.0f} {a.per_dex:5.0f}')
 
 
+def compare(runA, runB, figdir, R_list=(1e13, 1e14, 3e14, 6e14, 3e15, 1e16, 1.5e16)):
+    """Two runs of the same set-up (e.g. pure 1D vs the one-track 2D run) on the axis track.
+    Global quantities: series() of both, B interpolated in log t onto A's dump times; relative
+    differences at the radii of R_list. Crossing radius and post-crossing dlnG2/dlnR of each.
+    Profiles: at each radius of R_list, Gamma, rho' and p of both runs on a common grid in r/R_FS
+    over the shocked region (RS front, or the ejecta tail after crossing, to the FS); median and
+    max |A/B - 1|. One overlay figure (A points, B line) at 4 of the radii."""
+    sA, sB = series(runA), series(runB)
+    for s in (sA, sB):
+        s['R_FS_cm'] = s.R_FS*c
+        s['E_rel'] = s.E/s.E.iloc[0] - 1
+    keys = ['R_FS', 'R_CD', 'R_RS', 'f_un', 'G_CD', 'G3', 'G2', 'Gmax']
+    lt = np.log(sB.t.values)
+    print(f'compare {runA} (A) vs {runB} (B): A/B - 1 at matched lab time (E: E/E0 - 1 of each)')
+    print('     R [cm]  ' + ' '.join(f'{k:>9s}' for k in keys) + '    E_A        E_B       ncell A/B')
+    for Rq in R_list:
+        i = np.argmin(abs(sA.R_FS_cm - Rq))
+        if abs(sA.R_FS_cm.iloc[i]/Rq - 1) > 0.3: continue
+        row = []
+        for k in keys:
+            b = np.interp(np.log(sA.t.iloc[i]), lt, sB[k].values)
+            a = sA[k].iloc[i]
+            row.append(a/b - 1 if b != 0 and np.isfinite(a) and np.isfinite(b) else np.nan)
+        nb = np.interp(np.log(sA.t.iloc[i]), lt, sB.ncell.values)
+        Eb = np.interp(np.log(sA.t.iloc[i]), lt, sB.E_rel.values)
+        print(f'  {sA.R_FS_cm.iloc[i]:.2e}  ' + ' '.join(f'{v:+9.2e}' for v in row) + f'  {sA.E_rel.iloc[i]:+.2e}  {Eb:+.2e}  {sA.ncell.iloc[i]:.0f}/{nb:.0f}')
+    for lab, s in (('A', sA), ('B', sB)):
+        cr = s[s.crossed]
+        Rx = cr.R_FS_cm.iloc[0] if len(cr) else np.nan
+        post = s[s.R_FS_cm > 1.5*Rx]
+        sl = np.polyfit(np.log(post.R_FS_cm), np.log(post.G2**2), 1)[0] if len(post) > 3 else np.nan
+        pre = s[(s.f_un > 0.2) & (s.f_un < 0.8)]
+        print(f'  {lab}: crossing R_FS = {Rx:.4e} cm, Gamma_CD while crossing {pre.G_CD.median():.2f}, '
+              f'dlnG2^2/dlnR after 1.5 R_x {sl:+.4f}, max |E/E0-1| {np.max(np.abs(s.E_rel)):.2e}')
+    # profiles
+    fA, fB = dumps(runA), dumps(runB)
+    tA = np.array([float(open(f).readlines()[1].split()[0]) for f in fA])
+    tB = np.array([float(open(f).readlines()[1].split()[0]) for f in fB])
+    print('profiles on the shocked region, |A/B - 1| median / max  (B interpolated at A\'s r/R_FS; dumps at matched t)')
+    show = []
+    for Rq in R_list:
+        i = np.argmin(abs(tA*c - Rq)); k = np.argmin(abs(tB - tA[i]))
+        if abs(tA[i]*c/Rq - 1) > 0.3: continue
+        eA = load(fA[i]); eA = eA[eA.j == eA.j.min()].sort_values('x').reset_index(drop=True)
+        eB = load(fB[k]); eB = eB[eB.j == eB.j.min()].sort_values('x').reset_index(drop=True)
+        out = []
+        for e in (eA, eB):
+            jfs, xfs, _ = _fs_bm(e)
+            shej = e[e.shej]
+            xin = shej.x.min() if len(shej) else e[e.ej].x.min()
+            out.append((e, xfs, xin))
+        (eA, xA, inA), (eB, xB, inB) = out
+        lo = max(inA/xA, inB/xB); m = (eA.x/xA > lo) & (eA.x/xA < 1 - 2*eA.dx/xA)
+        res = []
+        for col in ('G', 'rho', 'p'):
+            b = np.interp(eA.x[m]/xA, eB.x/xB, eB[col])
+            r = abs(eA[col][m]/b - 1)
+            res.append((np.median(r), np.max(r)))
+        print(f'  R={tA[i]*c:.2e} (dt/t {tB[k]/tA[i]-1:+.1e}, R_FS A/B-1 {xA/xB*tB[k]/tA[i]-1:+.1e}, {m.sum()} cells): ' +
+              '  '.join(f'{n} {a:.1e}/{b:.1e}' for n, (a, b) in zip(('Gamma', "rho'", 'p'), res)))
+        show.append((tA[i], eA, xA, eB, xB, lo))
+    if figdir and show:
+        os.makedirs(figdir, exist_ok=True)
+        sel = show[1::max(1, len(show)//4)][:4] if len(show) > 4 else show
+        fig, ax = plt.subplots(3, len(sel), figsize=(3.6*len(sel), 8), squeeze=False)
+        for k_, (t, eA, xA, eB, xB, lo) in enumerate(sel):
+            for r_, (col, lab) in enumerate((('G', r'$\Gamma$'), ('rho', r"$\rho'/\rho_0'$"), ('p', r"$p/\rho_0' c^2$"))):
+                a_ = ax[r_, k_]
+                wB = (eB.x/xB > lo - 0.3*(1 - lo)) & (eB.x/xB < 1 + 0.3*(1 - lo))
+                wA = (eA.x/xA > lo - 0.3*(1 - lo)) & (eA.x/xA < 1 + 0.3*(1 - lo))
+                a_.plot(eB.x[wB]/xB, eB[col][wB], '-', c='0.5', lw=1.2, label=runB)
+                a_.plot(eA.x[wA]/xA, eA[col][wA], 'o', ms=2, c='k', label=runA)
+                a_.set_yscale('log'); a_.set_ylabel(lab)
+            ax[2, k_].set_xlabel(r'$r/R_{\rm FS}$')
+            ax[0, k_].text(0.03, 0.05, f'R = {t*c:.1e} cm', transform=ax[0, k_].transAxes, fontsize=8)
+        ax[0, 0].legend(frameon=False, fontsize=7)
+        fig.tight_layout(); fn = os.path.join(figdir, f'compare_{os.path.basename(runA.rstrip("/"))}_{os.path.basename(runB.rstrip("/"))}.png')
+        fig.savefig(fn, dpi=140); plt.close(fig)
+        print('figure:', os.path.abspath(fn))
+
+
 def maps(run, figdir, nshow=4):
     fs = dumps(run)
     idx = np.unique(np.linspace(0, len(fs)-1, nshow+1).astype(int))
@@ -643,7 +729,8 @@ def main(run, figdir):
         cols = ['t', 'R_FS_cm', 'R_CD', 'R_RS', 'f_un', 'G3', 'G_CD', 'G2', 'Gmax', 'E', 'ncell', 'core_dRFS', 'core_dGej']
         print(s[cols].iloc[::max(1, len(s)//20)].to_string(index=False, float_format=lambda v: f'{v:.4g}'))
     print(f'\nR_dec (thin) = {R_dec:.3e} cm; analytic: G3 = {G3_an}, R_cross = {R_cross_an:.2e} cm')
-    print(f'energy: E(t0) = {s.E.iloc[0]:.4e} erg (true, not iso: Eiso(1-cos th_j)/2 = {Eiso*(1-np.cos(thj))/2:.4e});'
+    E_ref = Eiso if load(dumps(run)[0]).attrs['pure1d'] else Eiso*(1-np.cos(thj))/2
+    print(f'energy: E(t0) = {s.E.iloc[0]:.4e} erg (expected {E_ref:.4e}: E_iso in pure 1D, Eiso(1-cos th_j)/2 in 2D);'
           f' max |E/E0 - 1| = {np.max(np.abs(s.E/s.E.iloc[0] - 1)):.2e}')
     cr = s[s.crossed]
     if len(cr):
@@ -719,6 +806,10 @@ if __name__ == '__main__':
     if len(sys.argv) > 2 and sys.argv[1] == 'front':           # check_tophat.py front <run> [<run> ...]
         Rl = [float(x) for x in os.environ.get('CHECK_FRONT_R', '3e13,1e14,3e14,3e15,1e16').split(',')]
         front_table(sys.argv[2:], R_list=Rl)
+        raise SystemExit
+    if len(sys.argv) > 3 and sys.argv[1] == 'compare':         # check_tophat.py compare <runA> <runB> [figdir]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        compare(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
         raise SystemExit
     if len(sys.argv) > 2 and sys.argv[1] == 'long1d':          # check_tophat.py long1d <run> [figdir]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

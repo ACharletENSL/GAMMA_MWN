@@ -42,6 +42,10 @@
   self-similar value. The shocked wind keeps ~4x the cells (~1000 at 1.5e16 cm), so the run
   costs ~3.4x more. At 0.01 the newest cells gain nothing and the run costs 9.6x.
 
+  Builds for both GAMMA paths: 2D (r, theta; DIMENSIONS 2d, GEOMETRY spherical) and pure 1D
+  (DIMENSIONS 1d, GEOMETRY spherical1D: the shell is the whole sphere, no theta; GAMMA_NTH and
+  GAMMA_THMAX are ignored). The grid accessors below hide the [j] track index of the 2D path.
+
   Environment (runtime): GAMMA_NSH, GAMMA_NAHEAD, GAMMA_NTH, GAMMA_THMAX (0.2), GAMMA_NMAX, GAMMA_DTHREG (pi/2000),
   GAMMA_UPFAC (1; paper 10), GAMMA_UPN (10), GAMMA_UPDN (0, off), GAMMA_FRONT_SD (0), GAMMA_SPLIT_W (3), GAMMA_MERGE_W (0.03; paper 0.1), GAMMA_SPLIT_EJ (3),
   GAMMA_MERGE_EJ (0.15), GAMMA_TEND (lab s), GAMMA_ITMAX, GAMMA_DLOGT (dump spacing
@@ -55,6 +59,29 @@
 
 #if EOS_ != TAUB_EOS_
   #warning "TopHatWind assumes the Taub-Mathews EOS (h of the cold shell below)"
+#endif
+
+// grid accessors: track j of the 2D path, the single track of the 1D one
+#if NUM_D == 1
+  #define CT(j,i)  Ctot[i]
+  #define CI(j,i)  Cinit[i]
+  #define IT(j,i)  Itot[i]
+  #define ILB(j)   iLbnd
+  #define IRB(j)   iRbnd
+  #define NTRK(j)  ntrack
+  #define NJ_TOT   1
+  #define NJ_INIT  1
+  #define J_AXIS   0
+#else
+  #define CT(j,i)  Ctot[j][i]
+  #define CI(j,i)  Cinit[j][i]
+  #define IT(j,i)  Itot[j][i]
+  #define ILB(j)   iLbnd[j]
+  #define IRB(j)   iRbnd[j]
+  #define NTRK(j)  ntrack[j]
+  #define NJ_TOT   nde_nax[F1]
+  #define NJ_INIT  ncell[F1]
+  #define J_AXIS   (jLbnd+1)
 #endif
 
 static int    envInt(const char *k, int d){ const char *s = getenv(k); return s ? atoi(s) : d; }
@@ -136,14 +163,16 @@ void loadParams(s_par *par){
 
   par->tini      = R0/c_;                 // s
   par->ncell[x_] = Nsh + Nahead;
-  par->ncell[y_] = Nth;
+  #if NUM_D == 2
+    par->ncell[y_] = Nth;
+  #endif
   par->nmax      = Nmax;
   par->ngst      = 2;
 
   normalizeConstants(rhoNorm, vNorm, lNorm);
 
   if (worldrank == 0){
-    double nj = th_j/th_max*Nth;
+    double nj = NUM_D == 2 ? th_j/th_max*Nth : 1.;
     printf("TopHatWind: E=%.3e G0=%.1f th_j=%.3f T=%.3f s A*=%.2f R0=%.3e cm\n",
       Eiso, Gam0, th_j, T_eng, A_star, R0);
     printf("  rho0'=%.4e g/cm3, rho_w(R0)=%.4e, dr0=%.3e cm, Nsh=%d Nahead=%d Nth=%d Nmax=%d; regrid dth_reg=%.3e x%.0f in %d cells ahead\n",
@@ -160,18 +189,22 @@ int Grid::initialGeometry(){
   double R0l  = R0/lNorm;
   double D0l  = D0/lNorm;
   double dra  = f_ahead*R0l/Nahead;
-  double dth  = th_max/ncell[y_];
+  #if NUM_D == 2
+    double dth = th_max/ncell[y_];
+  #endif
 
-  for (int j = 0; j < ncell[y_]; ++j){
+  for (int j = 0; j < NJ_INIT; ++j){
     for (int i = 0; i < ncell[x_]; ++i){
-      Cell *c = &Cinit[j][i];
+      Cell *c = &CI(j,i);
       double r, dr;
       if (i < Nsh){ dr = dr0; r = R0l + (i+0.5)*dr0; }
       else        { dr = dra; r = R0l + D0l + (i-Nsh+0.5)*dra; }
       c->G.x[x_]  = r;
       c->G.dx[x_] = dr;
-      c->G.x[y_]  = (j+0.5)*dth;
-      c->G.dx[y_] = dth;
+      #if NUM_D == 2
+        c->G.x[y_]  = (j+0.5)*dth;
+        c->G.dx[y_] = dth;
+      #endif
       c->computeAllGeom();
     }
   }
@@ -183,13 +216,17 @@ int Grid::initialGeometry(){
 int Grid::initialValues(){
 
   if (VI != 1.){ printf("WARNING - TopHatWind expects VI = 1\n"); }
-  iS_track.assign(nde_nax[F1], -1);     // serial here; regrid then writes entry j from track j only
+  iS_track.assign(NJ_TOT, -1);          // serial here; regrid then writes entry j from track j only
 
-  for (int j = 0; j < ncell[F1]; ++j){
+  for (int j = 0; j < NJ_INIT; ++j){
     for (int i = 0; i < ncell[MV]; ++i){
-      Cell *c = &Cinit[j][i];
+      Cell *c = &CI(j,i);
       double r  = c->G.x[x_];               // ls
-      double th = c->G.x[y_];
+      #if NUM_D == 2
+        double th = c->G.x[y_];
+      #else
+        double th = 0.;                     // 1D: the whole sphere is jet
+      #endif
       if (i < Nsh and th < th_j){
         double R0l = R0/lNorm;
         double rho = (R0l/r)*(R0l/r);       // rho'/rho0, normalised
@@ -231,13 +268,14 @@ void Grid::userKinematics(int it, double t){
   // face leaves too; cells shrinking there merge at ~f_wc r/2. All other faces keep the
   // contact speed. Single MPI rank assumed (the axis track is local). Interface::lfac is
   // never read.
-  int ja = jLbnd+1;
-  double u1  = Ctot[ja][iLbnd[ja]+1].S.prim[UU1];
+  int ja = J_AXIS;
+  UNUSED(ja);                           // 1D: the accessors drop the track index
+  double u1  = CT(ja,ILB(ja)+1).S.prim[UU1];
   double vIn = u1/sqrt(1. + u1*u1);
-  for (int j = 0; j < nde_nax[F1]; ++j){
+  for (int j = 0; j < NJ_TOT; ++j){
     for (int n = 0; n < ngst; ++n){
-      Itot[j][ntrack[j]-2-n].v = vOut;
-      Itot[j][n].v = vIn;
+      IT(j,NTRK(j)-2-n).v = vOut;
+      IT(j,n).v = vIn;
     }
   }
 
@@ -264,9 +302,9 @@ void Grid::userBoundaries(int it, double t){
   // energy by t = 5e4 s, jet5_vlo); capping only its pressure still let the copy STREAM IN
   // wherever a track's fluid outran the common inner face (the axis tail's speed): x16 in
   // energy after crossing at 50 tracks (jet9_lo).
-  for (int j = 0; j < nde_nax[F1]; ++j){
-    for (int i = iRbnd[j]; i < ntrack[j]; ++i){
-      Cell *c = &Ctot[j][i];
+  for (int j = 0; j < NJ_TOT; ++j){
+    for (int i = IRB(j); i < NTRK(j); ++i){
+      Cell *c = &CT(j,i);
       double rho, p;
       windState(c->G.x[r_], &rho, &p);
       c->S.prim[RHO] = rho;
@@ -277,8 +315,8 @@ void Grid::userBoundaries(int it, double t){
       c->S.prim2cons(c->G.x[r_]);
       c->S.state2flux(c->G.x[r_]);
     }
-    for (int i = 0; i <= iLbnd[j]; ++i){
-      Cell *c = &Ctot[j][i];
+    for (int i = 0; i <= ILB(j); ++i){
+      Cell *c = &CT(j,i);
       c->S.prim[RHO] *= f_vac;
       c->S.prim[PPP]  = Theta0*c->S.prim[RHO];
       c->S.prim2cons(c->G.x[r_]);
@@ -292,22 +330,22 @@ void Grid::userBoundaries(int it, double t){
 int Grid::checkCellForRegrid(int j, int i){
 
   // reads track j only: Grid::regrid runs the tracks in parallel
-  Cell *c   = &Ctot[j][i];
+  Cell *c   = &CT(j,i);
   double dr = c->G.dx[r_];
 
   // forward shock of track j, once per regrid sweep (the first active cell opens the sweep)
-  if (i == iLbnd[j]+1){
+  if (i == ILB(j)+1){
     int iS = -1;
-    double rout_ = Ctot[j][iRbnd[j]-1].G.x[r_];
-    for (int ii = iRbnd[j]-1; ii > iLbnd[j] and rout_ - Ctot[j][ii].G.x[r_] < f_zone*Ctot[j][ii].G.x[r_]; --ii){
+    double rout_ = CT(j,IRB(j)-1).G.x[r_];
+    for (int ii = IRB(j)-1; ii > ILB(j) and rout_ - CT(j,ii).G.x[r_] < f_zone*CT(j,ii).G.x[r_]; --ii){
       double rwi, pwi;
-      windState(Ctot[j][ii].G.x[r_], &rwi, &pwi);
+      windState(CT(j,ii).G.x[r_], &rwi, &pwi);
       // a real shock: the wind's p = 1e-5 rho c^2 is so low that numerical heating of the
       // upstream (merges of slightly moving cells) passes 1.5 p_w ~20 R/(2G^2) ahead of the FS
       #if SHOCK_DETECTION_ == ENABLED_
-        if (front_sd){ if (Ctot[j][ii].isShocked){ iS = ii; break; } else continue; }
+        if (front_sd){ if (CT(j,ii).isShocked){ iS = ii; break; } else continue; }
       #endif
-      if (Ctot[j][ii].S.prim[PPP] > 1.e3*pwi or Ctot[j][ii].S.lfac() > 1.05){ iS = ii; break; }
+      if (CT(j,ii).S.prim[PPP] > 1.e3*pwi or CT(j,ii).S.lfac() > 1.05){ iS = ii; break; }
     }
     iS_track[j] = iS;
   }
@@ -318,7 +356,7 @@ int Grid::checkCellForRegrid(int j, int i){
   // crossing it takes over, as for the BM wedge -- a fixed dr0 then pinned dt at the tail
   // (dt/t fell ~100x after crossing).
   if (c->S.prim[TR1] > 0.5){
-    double rout_e = Ctot[j][iRbnd[j]-1].G.x[r_];
+    double rout_e = CT(j,IRB(j)-1).G.x[r_];
     double tgt = fmax(dr0, rout_e*dth_reg/pow(c->S.lfac(), 1.5));
     if (dr > split_ej*tgt) return(split_);
     if (dr < merge_ej*tgt) return(merge_);
@@ -333,7 +371,7 @@ int Grid::checkCellForRegrid(int j, int i){
   // wind and to the zone within f_zone r of the outer edge (jet head, FS, the upstream it is
   // about to sweep, and the lateral wind next to the head); the deeper static wind gets ~f_wc r.
   double r    = c->G.x[r_];
-  double rout = Ctot[j][iRbnd[j]-1].G.x[r_];
+  double rout = CT(j,IRB(j)-1).G.x[r_];
   double rw, pw;
   windState(r, &rw, &pw);
   bool hot = (c->S.prim[PPP] > 1.5*pw) or (c->S.lfac() > 1.001);
