@@ -20,10 +20,10 @@ THE NORMALIZATION divides out what only rescales the curves:
           u = nu'/nu'_syn(gma_e = 1, t') = gma_nu'^2, so each spectral break sits at the
           square of its Fig. 4 abscissa. The field decay and the growth of N_e are out.
 
-THE CURVES: elapsed times Delta t'/t'_0 = 0.3 (the steady state), 3, 15 and 100 (after t'_tr
+THE CURVES: elapsed times Delta t'_0/t'_0 = 0.3 (the steady state), 3, 15 and 100 (after t'_tr
 in fast cooling), one colour each (key above the panels); the end-of-injection curve
-(= continuous, Delta t' = t'_0) in grey in the finite column. In the continuous column, the
-curve at Delta t' = T_SPLIT = 3 t'_0 is split into its old and young electrons at the switch of
+(= continuous, Delta t'_0 = t'_0) in grey in the finite column. In the continuous column, the
+curve at Delta t'_0 = T_SPLIT = 3 t'_0 is split into its old and young electrons at the switch of
 Eq. eta_zeta, t' - t'_i = t'_i/|s|, i.e. t'_i = 3t'/4 here. Breaks marked on one curve per panel
 (NAMED), at the positions of the broken power law. Figs. E.1, F.1 draw it, dashed, on every
 curve it describes (not at 0.3, nor after t'_tr); Fig. F.1 adds the step emissivity (dotted)
@@ -31,7 +31,7 @@ on the named curve.
 
 THE PARAMETERS: reference fluid element (lam_n = 2, lam_B = 5/3, s = 3), lam_inj = lam_m = 0,
 p = 2.5. gma_m,0 = 1e5, gma_M,0 = 1e10 (an exact shift by 10 from the 1e4, 1e9 of the
-family) keeps the oldest electrons at gma_e >= 4 at Delta t' = 100 t'_0 with the fast
+family) keeps the oldest electrons at gma_e >= 4 at Delta t'_0 = 100 t'_0 with the fast
 cooling row at gma_m,0 I_dyn,0 = 1e3 (t'_tr = 33 t'_0 from Eq. t_tr, in gbar_c,0; 19.3 t'_0
 where gma_m,i I_dyn = 1, LAWS.R_tr). With Delta t'_inj = t'_0 the old fast cooling tail
 spans 2^3 = 8 and the adiabatic tail 2^(2/3) = 1.6: too short for a segment of their own,
@@ -463,7 +463,7 @@ def _guides(axS_row, levs, nudge):
 def _key(fig, xy, times, styles, dy=0., breaks=None):
   '''above the panels, one line for the times and the line styles and, under it, one for
   the symbols of the breaks (none in Figs. E.1, F.1)'''
-  h = [plt.Line2D([], [], color='none', label=r"$\Delta t'/t'_0$:")]
+  h = [plt.Line2D([], [], color='none', label=r"$\Delta t'_0/t'_0$:")]
   h += [plt.Line2D([], [], color=COL[t], lw=1.8, label=f'{t:g}') for t in times]
   fig.legend(handles=h + styles, ncol=len(h) + len(styles), bbox_to_anchor=(xy[0], xy[1] + dy),
              **KW_KEY)
