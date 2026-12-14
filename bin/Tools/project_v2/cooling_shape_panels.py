@@ -76,6 +76,7 @@ import os
 from fractions import Fraction
 import numpy as np
 import matplotlib.pyplot as plt
+import aa_figstyle as aa   # A&A: 17 cm, vector PDF (author 2026-12-14)
 
 from cooling_distribution import gamma_synCooled, norm_plaw_distrib
 from cooling_shape_figure import (P_SYN, GM0, GMA_M0, OUTDIR, INK, MUTED, MFC_FAC,
@@ -119,8 +120,10 @@ GUIDE_FRAC = .2             # the HANDOVER, as a fraction of S_inf: synchrotron 
                             # and sigma^-d 16-18% high, against 13-14% and 29-30% at .3 --
                             # so the pair covers the whole cooled track without either
                             # visibly leaving it.
-FIGSIZE_TRACKS, FIGSIZE_SHAPES = (7.1, 2.75), (7.1, 3.15)
-FN_TRACKS, FN_SHAPES = 'cooling_tracks.png', 'cooling_shapes.png'
+# A&A pass (2026-12-14): printed at 17 cm (figure*, width=17cm) at scale 1, with the printed height of the
+# former 0.75-linewidth version, so the panels widen at no page cost
+FIGSIZE_TRACKS, FIGSIZE_SHAPES = (7.89, 2.45), (7.69, 2.75)
+FN_TRACKS, FN_SHAPES = 'cooling_tracks.pdf', 'cooling_shapes.pdf'
 SAVE_DPI = 450
 # A&A: no background grid, and text on an OPAQUE borderless white box so no line crosses
 # it (user, 2026-10-16; afterglow_lightcurves.TEXT_BOX)
@@ -212,7 +215,7 @@ def _legend_above(fig, axs, order=(), **kw):
   p0, p1 = axs[0].get_position(), axs[-1].get_position()
   fig.legend([seen[l] for l in keys], keys, fontsize=FS_LEG, loc='lower center',
              bbox_to_anchor=(.5*(p0.x0 + p1.x1), top + .012),
-             bbox_transform=fig.transFigure, framealpha=1., handlelength=1.4,
+             bbox_transform=fig.transFigure, frameon=False, handlelength=1.4,
              handletextpad=.5, borderpad=.3, columnspacing=.9, **kw)
 
 
@@ -510,14 +513,14 @@ def plot_cooling_shapes(p=P_SYN, gm0=GM0, gM0=GMA_M0, a_rho=A_RHO, q=Q_C,
       gma, N = (cooled_distrib(10.**lt, p, gm0, gM0) if kind == 'syn' else
                 cooled_distrib_adiab(10.**lt/ttd, ttd, p, gm0, gM0, a_rho, q))
       ax.loglog(gma, N, color=c, lw=1.2, solid_capstyle='round', zorder=3,
-                label=(f'{lt:.0f}' if kind == 'syn' else None))
+                label=(f'${lt:.0f}$' if kind == 'syn' else None))
       lo = min(lo, float(gma[0]))
       edges.append((gma[-1], N[-1]))
     # the burn-off front: locus of the top edge as it slides down
     ed = np.array(edges)
-    ax.plot(ed[:, 0], ed[:, 1], color=MUTED, lw=.7, zorder=4)
+    ax.plot(ed[:, 0], ed[:, 1], color=MUTED, lw=.8, zorder=4)
     ax.scatter(ed[:, 0], ed[:, 1], s=7, facecolors=colors, edgecolors='w',
-               linewidths=.4, zorder=6)
+               linewidths=.6, zorder=6)
     # gma^-p guide, offset above the injected curve so it does not hide it
     gg = np.geomspace(gm0, gM0, 3)
     ax.loglog(gg, 12.*K0*gg**-p, color=MUTED, ls=':', lw=.9)
@@ -566,9 +569,8 @@ def plot_cooling_shapes(p=P_SYN, gm0=GM0, gM0=GMA_M0, a_rho=A_RHO, q=Q_C,
 def _save(fig, axs, outdir, fname, show):
   os.makedirs(outdir, exist_ok=True)
   path = os.path.join(outdir, fname)
-  # 450, not 300: these are full-width (figure*) and at 300 the tracks printed at ~277 dpi
-  # at A&A's 17 cm, the lowest of the article; 450 gives ~415
-  fig.savefig(path, dpi=SAVE_DPI, bbox_inches='tight')
+  # vector PDF + PNG preview, checked at A&A's 17 cm (aa_figstyle)
+  path = aa.save(fig, path, png_dpi=SAVE_DPI)
   print(f'saved {path}')
   if show:
     plt.show()

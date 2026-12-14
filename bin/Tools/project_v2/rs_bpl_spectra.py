@@ -1,4 +1,5 @@
-"""Paper I, Sect. 5 (Round 8 v17, 2026-11-13): reverse-shock spectra as BROKEN POWER LAWS built from the article's
+"""Paper I, Sect. 5 (Round 8 v17, 2026-11-13; observed frame 2026-12-11: figure() sums the line-of-sight spectra over the
+latitudes, observed_full(), for the shell and the usual model): reverse-shock spectra as BROKEN POWER LAWS built from the article's
 segment results only (author's choice: no quadrature, no exponential cutoff, no kernel smoothing).
 
 Inputs: the power-law indices of tab:indices (rs_analytic_spectra.rows, constant magnetization of the ejecta) and the
@@ -27,12 +28,23 @@ import numpy as np
 from rs_analytic_spectra import rows, G, AFTER, inj_indices, KEJ, P, TITLES, T_OBS
 
 ME, MP, SIGT, C = 9.1094e-28, 1.6726e-24, 6.6524e-25, 2.9979e10
-FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=1e-4, n=1., Astar=0.1, xi=10., xi_e=0.1)   # xi_e: accelerated fraction
+FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=1e-4, n=1., Astar=0.01, xi=10., xi_e=0.01)   # xi_e: accelerated fraction
+# 2026-12-12 (author): xi_e 0.1 -> 0.01 (particle-in-cell ~2%) and A_* 0.1 -> 0.01 (tenuous wind), so that the tails are
+# optically thin (scan notes/scripts/ssa_fiducial_scan.py)
 NS06 = {0.: 0.106, 2.: 0.025}       # Gamma_34 - 1 of the self-similar solution for k_ej = 1.5 (planar runs, 2026-11-12)
 TAU_DEC_STRAT_THICK = 1e4            # t'_inj/t'_0 at T_dec, i.e. R_0 ~ 1e-3 to 1e-4 R_dec
 T_RS = {'thin': 1., 'thick': 10., 'strat': np.inf}
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'figures', 'cooling_distributions',
                    'rs_observed_spectra.png')
+
+
+def thin_crossing(k):
+  """thin shell (Delta_4 = R/Gamma_4^2): Newtonian reverse shock of Eqs. phi_rs, rs_inj (author 2026-12-12: power-law
+  limits only), dN3/N_ej = (4 phi/3) dR/R with phi^2 = (3-k)(R/R_dec)^(3-k), so N3/N_ej = 8 phi/(3(3-k)): the crossing is
+  at phi = 3(3-k)/8, R_RS/R_dec = (phi^2/(3-k))^(1/(3-k)), Gamma_34 - 1 = phi^2/2 (k=0: phi = 9/8, beyond the Newtonian
+  limit; k=2: phi = 3/8). Returns phi, R_RS/R_dec, Gamma_34 - 1."""
+  phi = 3*(3 - k)/8
+  return phi, (phi**2/(3 - k))**(1/(3 - k)), phi**2/2
 
 
 def gm_from(G34m1):
@@ -51,7 +63,7 @@ def fiducial(kd, k):
     rho = A/R**2
   g = G[kd](k)
   if kd == 'thin':
-    G34m1, G3 = 0.15, G4
+    G34m1, G3 = thin_crossing(k)[2], G4
   elif kd == 'thick':
     phi = np.sqrt((3 - k)*xi)
     G34 = np.sqrt(phi/2)
@@ -117,10 +129,21 @@ def state(kd, k, T):
   return tau, Q, T <= Tc if kd != 'thin' else False, gm
 
 
-def lines_shell(kd, k, T):
-  """list of (nu_lo, nu_hi, index) with an anchor (nu_a, L_a): comoving broken power law of the shell"""
+def t_over_tf(kd, k, T):
+  """t'/t'_f: 1 during the injection, (T/T_c)^((1+g_b)/(1+2g_b)) after the crossing (thin shells: T_c = T_dec in state)"""
+  Tc = 1. if kd == 'thin' else min(T, T_RS[kd])
+  if T <= Tc:
+    return 1.
+  gb = after_ln_g(kd, k)[1]
+  return (T/Tc)**((1 + gb)/(1 + 2*gb))
+
+
+def lines_shell(kd, k, T, during=None):
+  """list of (nu_lo, nu_hi, index) with an anchor (nu_a, L_a): comoving broken power law of the shell
+  (during: force the young electrons in or out, e.g. a thin shell before its crossing)"""
   ix = indices(kd, k)
-  tau, Q, during, gm = state(kd, k, T)
+  tau, Q, dur, gm = state(kd, k, T)
+  during = dur if during is None else during
   u0 = 1/tau
   r2 = np.sqrt(2)
   u_sc = (r2/gm)**(1/ix['zeta']) if gm > r2 else 1.          # slow cooling elements: minimum = sqrt(2)
@@ -129,6 +152,11 @@ def lines_shell(kd, k, T):
   info = dict(tau=tau, Q=Q, during=during)
   if Q >= 1:                                    # newest elements in slow cooling
     utr = Q**(-1/(ix['eta'] - ix['zeta']))      # (t'_tr/t'_inj): older elements in fast cooling
+    # 2026-12-12 (author: smooth the switch): the elements injected within the last dynamical time, t' - t'_i < t'_i/|s|
+    # (Eq. eta_zeta), have not reached their late-age state: they are young electrons and radiate whatever their regime
+    s_ = abs(ix['s'])
+    uy = t_over_tf(kd, k, T)*s_/(1 + s_)
+    utr = min(utr, uy)
     ua = max(u0, utr, u_sc)
     Ntot = _int(1 + ix['kN'], u0)
     F = _int(ix['ehi'], ua)/Ntot
@@ -188,8 +216,9 @@ def lines_shell(kd, k, T):
   return segs, anchor, info
 
 
-def lines_usual(kd, k, T):
-  tau, Q, during, gm = state(kd, k, T)
+def lines_usual(kd, k, T, during=None):
+  tau, Q, dur, gm = state(kd, k, T)
+  during = dur if during is None else during
   if Q >= 1:
     segs = [(0., 1., 1/3), (1., Q**2, -(P - 1)/2)] + ([(Q**2, np.inf, -P/2)] if during else [])
     return segs, (1., 1.)
@@ -198,7 +227,9 @@ def lines_usual(kd, k, T):
 
 
 def evaluate(segs, anchor, nu):
-  """continuous broken power law through the anchor; zero outside the segments"""
+  """continuous broken power law through the anchor; above a finite top, the last segment times exp(1 - nu/top)
+  (2026-12-12: the synchrotron kernel of the electrons at the top of the distribution, instead of a hard edge that the
+  sum over latitudes turned into a sharp drop); zero below the lowest segment"""
   segs = sorted([s_ for s_ in segs if s_[1] > s_[0]], key=lambda s_: s_[0])
   # levels at segment starts by continuity from the anchor
   na, La = anchor
@@ -221,11 +252,177 @@ def evaluate(segs, anchor, nu):
     m = (nu >= lo) & (nu < hi)
     rn, rL = lev[i]
     out[m] = rL*(nu[m]/rn)**a
+  lo, hi, a = segs[-1]
+  if np.isfinite(hi):                           # exponential cutoff above the top
+    m = nu >= hi
+    rn, rL = lev[len(segs) - 1]
+    out[m] = rL*(nu[m]/rn)**a*np.exp(np.maximum(1. - nu[m]/hi, -700.))
   return out
 
 
-def observed(kd, k, T, nu):
-  """F_nu / F_max^usual(T_dec) at nu / nu_m^usual(T_dec): (shell, usual)"""
+from functools import lru_cache
+from scipy.integrate import quad
+
+
+@lru_cache(maxsize=None)
+def _D(a, b, g, gs):
+  """constant of a segment L_los ~ nu^b T^a seen behind a front with g_sh = gs (Eq. D_b with the normalized time of
+  the shock front, Ttilde = 1 + gs^2 (y^-(1+2g) - 1)/(1+2g), Charlet+2025, Rahaman+2024)"""
+  if a <= b - 2:
+    return np.nan
+  f = lambda y: 2*y**((1 + 2*g)*a - 1)*(1 + gs**2*(y**(-(1 + 2*g)) - 1)/(1 + 2*g))**(b - 2)
+  return quad(f, 0, 1, limit=400)[0]
+
+
+def lag_factor(a, b, g, geff):
+  """observed level of a segment whose electrons are seen with the mean delay of a front with g_sh = geff, relative to
+  geff = 1: it is seen from the radius geff^(-2/(1+2g)) R_l, i.e. at T/geff^2, with the constant _D (App. C.6)"""
+  if geff <= 1.0001:
+    return 1.
+  r = lambda x: round(float(x), 3)
+  D1, Dg = _D(r(a), r(b), r(g), 1.), _D(r(a), r(b), r(g), r(geff))
+  if not (np.isfinite(D1) and np.isfinite(Dg)):
+    return 1.
+  return geff**(-2*a)*Dg/D1
+
+
+@lru_cache(maxsize=None)
+def epsilon(kd, k, lTi):
+  """delay of the electrons injected at the observer time T_i = exp(lTi), in units of T_i: the shock front, slower than
+  the shocked ejecta, reaches each radius later; its photons from R_i arrive after those of the shared-Gamma(R)
+  trajectory by int_0^{T_i} (g_sh^2 - 1) dT' (both line-of-sight times scale as R^(1+2g); App. C.6)"""
+  Ti = np.exp(lTi)
+  return quad(lambda x: g_sh(kd, k, x)**2 - 1., 0., Ti, limit=200)[0]/Ti
+
+
+def _eps(kd, k, Ti):
+  return epsilon(kd, k, round(float(np.log(Ti)), 3))
+
+
+@lru_cache(maxsize=None)
+def _K_table(a, b, g):
+  """K(kappa) = (1+kappa)^-a D_b(sqrt(1+kappa))/D_b(1): observed level of a population of electrons whose photons are
+  delayed by kappa T_r(R) at every radius, relative to no delay (Eq. D_b, normalized time of the shock front of
+  Rahaman+2024, Charlet+2025 with g_sh^2 = 1 + kappa)"""
+  kap = np.concatenate([[0.], np.geomspace(1e-4, 3., 48)])
+  K = np.array([lag_factor(a, b, g, np.sqrt(1. + x)) for x in kap])
+  return kap, K
+
+
+def K_pop(a, b, g, kappa):
+  r = lambda x: round(float(x), 2)
+  kap, K = _K_table(r(a), r(b), r(g))
+  return np.interp(kappa, kap, K)
+
+
+def segment_K(kd, k, T, which, segs, during, a_of, T_lag):
+  """constant factor of each line-of-sight segment from the delays of its electrons (App. C.6): the electrons injected
+  at T_i are delayed by eps(T_i) T_i, i.e. by kappa = eps(T_i) T_i/T in units of the current line-of-sight time; the
+  factor of a segment averages K_pop over its elements, weighted by their contributions: the cooled segments of the
+  newest electrons are radiated at the shock (T_i = T), the injected segment and the 1/3 segment below it by all the
+  radiating elements, and the tails by old elements, whose delay we neglect"""
+  ix = indices(kd, k)
+  Tx = T_cross(kd, k)
+  ext = kd == 'thin' and T < Tx                   # crossing-time shape extended back with the injection laws
+  T_state = Tx if ext else T
+  T_now = T_lag if ext else T
+  tau, Q, dur, gm = state(kd, k, T_state)
+  gc = G[kd](k)                                    # deceleration index of the injection phase
+  qc = (1 + 2*gc)/(1 + gc)                         # T_i/T_f = u^qc during the injection
+  T_f = T_now if (during or ext) else (Tx if kd == 'thin' else min(T, T_RS[kd]))
+  u0 = 1/tau
+  if which == 'usual':
+    lo_inj, e_inj, e_low = u0, 1 + ix['kN'], 1 + ix['kN']
+  else:
+    r2 = np.sqrt(2)
+    u_sc = (r2/gm)**(1/ix['zeta']) if gm > r2 else 1.
+    s_ = abs(ix['s'])
+    uy = t_over_tf(kd, k, T_state)*s_/(1 + s_)
+    utr = min(Q**(-1/(ix['eta'] - ix['zeta'])), uy) if Q >= 1 else uy
+    lo_inj, e_inj, e_low = max(u0, utr, u_sc), ix['ehi'], ix['elo']
+  lo_inj = min(lo_inj, 1.)
+  u = np.exp(np.linspace(np.log(lo_inj), 0., 300))
+  Ti = T_f*u**qc
+  kap = np.array([_eps(kd, k, t_) for t_ in Ti])*Ti/T_now
+  kap_new = _eps(kd, k, T_f)*T_f/T_now
+  lo13 = -(P - 1)/2
+  Ks = []
+  for lo, hi, b in segs:
+    if hi <= lo:
+      Ks.append(1.); continue
+    xm = np.sqrt(max(lo, hi*1e-6 if np.isfinite(hi) else lo)*(hi if np.isfinite(hi) else 10*lo))
+    a = a_of(xm, b)
+    if during and (abs(b + P/2) < 1e-9 or (abs(b + .5) < 1e-9 and Q < 1)):
+      Ks.append(float(K_pop(a, b, g_phase(kd, k, T_state), kap_new)))        # radiated at the shock
+    elif (abs(b - lo13) < 1e-9 and lo >= 1. - 1e-9) or (abs(b - 1/3) < 1e-9 and (which == 'usual' or hi >= 1. - 1e-9)):
+      e = e_inj if abs(b - lo13) < 1e-9 else e_low
+      w = u**e
+      Kp = K_pop(a, b, g_phase(kd, k, T_state), kap)
+      Ks.append(float(np.sum(w*Kp)/np.sum(w)))
+    else:
+      Ks.append(1.)                                 # tails of the old elements
+  return Ks
+
+
+def _envelope(lines, x_lo, x_hi):
+  """lower envelope of lines (x0, L0, b) in log space, sorted by decreasing slope (concave spectrum): segments"""
+  # y = c + b X, X = ln x
+  L = [(np.log(L0) - b*np.log(x0), b) for x0, L0, b in lines]
+  hull = []
+  for c, b in L:
+    while hull:
+      c0, b0, X0 = hull[-1]
+      X = (c - c0)/(b0 - b) if b0 != b else (np.inf if c >= c0 else -np.inf)
+      if X <= X0:
+        hull.pop(); continue
+      hull.append((c, b, X)); break
+    if not hull:
+      hull.append((c, b, -np.inf))
+  edges = [np.exp(h[2]) if np.isfinite(h[2]) else x_lo for h in hull] + [x_hi]
+  edges[0] = x_lo
+  segs = [(edges[i], edges[i + 1], hull[i][1]) for i in range(len(hull)) if edges[i + 1] > edges[i]]
+  c, b = hull[0][0], hull[0][1]
+  return segs, hull
+
+
+def _bpl_levels(segs, anchor):
+  """segments sorted, a point inside each, and the level of the continuous broken power law there"""
+  segs = sorted([s_ for s_ in segs if s_[1] > s_[0]], key=lambda s_: s_[0])
+  x = np.array([np.sqrt(max(s_[0], s_[1]*1e-6 if np.isfinite(s_[1]) else s_[0])*(s_[1] if np.isfinite(s_[1]) else 10*s_[0]))
+                for s_ in segs])
+  return segs, x, evaluate(segs, anchor, x)
+
+
+def apply_lag(kd, k, T, which, segs, anchor, during, a_of, T_lag):
+  """scale each segment by its lag factor and rebuild the spectrum: lower envelope of the scaled segment lines where
+  the spectrum is concave (index decreasing with frequency), joins of adjacent lines otherwise"""
+  segs_s, x, L = _bpl_levels(segs, anchor)
+  Ks = segment_K(kd, k, T, which, segs_s, during, a_of, T_lag)
+  if all(abs(K_ - 1.) < 1e-6 for K_ in Ks):
+    return segs, anchor
+  lines = [(xi, Li*Ki, s_[2]) for xi, Li, Ki, s_ in zip(x, L, Ks, segs_s)]
+  bs = [s_[2] for s_ in segs_s]
+  x_lo, x_hi = segs_s[0][0], segs_s[-1][1]
+  if all(b1 > b2 + 1e-12 for b1, b2 in zip(bs[:-1], bs[1:])):
+    new, hull = _envelope(lines, x_lo, x_hi)
+  else:                                             # not concave: join adjacent lines, keep the order
+    edges = [x_lo]
+    for (x1, L1, b1), (x2, L2, b2), s_ in zip(lines[:-1], lines[1:], segs_s[1:]):
+      xb = s_[0] if abs(b1 - b2) < 1e-12 else np.exp((np.log(L2) - b2*np.log(x2) - np.log(L1) + b1*np.log(x1))/(b1 - b2))
+      edges.append(min(max(xb, edges[-1]), s_[1] if np.isfinite(s_[1]) else xb))
+    edges.append(x_hi)
+    new = [(edges[i], edges[i + 1], lines[i][2]) for i in range(len(lines)) if edges[i + 1] > edges[i]]
+  # anchor: the line of the first kept segment
+  lo, hi, b = new[0]
+  j = [i for i, l_ in enumerate(lines) if abs(l_[2] - b) < 1e-12][0]
+  x1, L1, b1 = lines[j]
+  xa = np.sqrt(max(lo, hi*1e-6 if np.isfinite(hi) else lo)*(hi if np.isfinite(hi) else 10*lo)) if lo > 0 else hi*1e-3
+  return new, (xa, L1*(xa/x1)**b1)
+
+
+def observed(kd, k, T, nu, during=None, part='all', lag=False, T_lag=None):
+  """F_nu / F_max^usual(T_dec) at nu / nu_m^usual(T_dec): (shell, usual). part = 'young': only the cooled segments of
+  the latest electrons, above the cooling break during an injection (radiated just behind the shock); 'old': the rest"""
   if kd == 'thin':
     a, b = AFTER[(kd, k)]
     lnu, lF = a*np.log(T), b*np.log(T)
@@ -237,9 +434,111 @@ def observed(kd, k, T, nu):
       a, b = AFTER[(kd, k)]
       lnu, lF = lnu + a*np.log(T/Tc), lF + b*np.log(T/Tc)
   x = nu/np.exp(lnu)
-  s, an, info = lines_shell(kd, k, T)
-  u, au = lines_usual(kd, k, T)
-  return np.exp(lF)*evaluate(s, an, x), np.exp(lF)*evaluate(u, au, x), info
+  s, an, info = lines_shell(kd, k, T, during)
+  u, au = lines_usual(kd, k, T, during)
+  if lag:                                       # constant lag factor of each segment (App. C.6)
+    dur = info['during']
+    if kd == 'thin' and during:                 # crossing-time shape extended back with the injection laws
+      ai, bi, _ = inj_indices(kd, k)
+      a_of = lambda which: (lambda xi, b: bi - b*ai)
+    else:
+      def a_of(which):
+        i_w = 0 if which == 'shell' else 1
+        def a(xi, b, eps=0.02):
+          v = np.array([xi*np.exp(lnu)])
+          Fp = observed(kd, k, T*np.exp(eps), v, during)[i_w][0]
+          Fm = observed(kd, k, T*np.exp(-eps), v, during)[i_w][0]
+          return np.log(max(Fp, 1e-300)/max(Fm, 1e-300))/(2*eps) if Fp > 0 and Fm > 0 else 0.
+        return a
+    TL = T if T_lag is None else T_lag
+    s, an = apply_lag(kd, k, T, 'shell', s, an, dur, a_of('shell'), TL)
+    u, au = apply_lag(kd, k, T, 'usual', u, au, dur, a_of('usual'), TL)
+  sh, us = np.exp(lF)*evaluate(s, an, x), np.exp(lF)*evaluate(u, au, x)
+  if part != 'all':
+    m = (x > info['Q']**2) if info['during'] else np.zeros_like(x, dtype=bool)
+    if part == 'old':
+      m = ~m
+    sh, us = sh*m, us*m
+  info['nu_c'] = info['Q']**2*np.exp(lnu) if info['during'] else np.nan   # cooling break of the latest electrons
+  return sh, us, info
+
+
+def T_cross(kd, k):
+  """observer time of the end of the crossing, in T_dec: thin shells cross at R_RS of thin_crossing (Newtonian
+  limit of Eq. rs_inj), at T/T_dec = R/R_dec (coasting)"""
+  if kd == 'thin':
+    return thin_crossing(k)[1]
+  return T_RS[kd]
+
+
+def g_phase(kd, k, T):
+  """deceleration index of the shell at the observer time T (units of T_dec): crossing phase, then after the crossing"""
+  return G[kd](k) if T <= T_cross(kd, k) else after_ln_g(kd, k)[1]
+
+
+def nu_c_los(kd, k, T):
+  """line-of-sight cooling break of the latest electrons at T during an injection (units of observed()), else nan"""
+  Tx = T_cross(kd, k)
+  if kd == 'thin' and T < Tx:
+    ai = inj_indices(kd, k)[0]
+    return observed(kd, k, Tx, np.ones(1), during=True)[2]['nu_c']*(T/Tx)**ai
+  return observed(kd, k, T, np.ones(1))[2]['nu_c']
+
+
+def los_extended(kd, k, T, nu, which, part='all', lag=False):
+  """line-of-sight spectrum F_nu (units of observed()) at T; for a thin shell before its crossing (T < 1, the code
+  places the crossing at T_dec), the crossing-time shape extended back with the injection laws of Eq. nu_obs_T"""
+  i = 0 if which == 'shell' else 1
+  Tx = T_cross(kd, k)
+  if kd == 'thin' and T < Tx:                   # the after-crossing laws hold back to the crossing; earlier, the injection
+    ai, bi, _ = inj_indices(kd, k)
+    return (T/Tx)**bi*observed(kd, k, Tx, nu/(T/Tx)**ai, during=True, part=part, lag=lag, T_lag=T)[i]
+  return observed(kd, k, T, nu, part=part, lag=lag)[i]
+
+
+def g_sh(kd, k, Te):
+  """Gamma_3/Gamma_RS at the observer time Te (units of T_dec), from the speed of the reverse shock relative to the
+  shocked ejecta, beta_34/3 (Sect. 3, Eq. inj_rate): g_sh = [(3+beta_34)/(3-beta_34)]^(1/2) (App. C.6), with Gamma_34
+  in the power-law limits of Sect. 5.1 (thin: Newtonian, phi^2 = (3-k)(R/R_dec)^(3-k); thick: relativistic,
+  Gamma_34 = (phi/2)^(1/2), floored at 1; stratified: NS06)"""
+  if kd == 'thin':
+    G34 = 1. + (3 - k)*min(Te, T_cross(kd, k))**(3 - k)/2
+  elif kd == 'thick':
+    g = G[kd](k)
+    R = min(Te, T_RS[kd])**(1/(1 + 2*g))
+    G34 = max(np.sqrt(np.sqrt((3 - k)*FID['xi']*R**(2 - k))/2), 1.)
+  else:
+    G34 = 1. + NS06[k]
+  b = np.sqrt(1. - 1./G34**2)/3
+  return np.sqrt((1 + b)/(1 - b))
+
+
+def _lnu(kd, k, T):
+  """log of the frequency unit of observed() (nu_m of the latest element, in nu_m^usual(T_dec)) at T"""
+  if kd == 'thin':
+    return AFTER[(kd, k)][0]*np.log(T)
+  ai = inj_indices(kd, k)[0]
+  Tc = min(T, T_RS[kd])
+  lnu = ai*np.log(Tc)
+  if T > T_RS[kd]:
+    lnu += AFTER[(kd, k)][0]*np.log(T/Tc)
+  return lnu
+
+
+def observed_full(kd, k, T, nu, which='shell', n=2400, span=18., gsh=True):
+  """observed spectrum at T, summed over the latitudes (Eq. Lnu_obs, radially thin shell, shared Gamma):
+  L_nu(T) = 2 int dln R (Gamma/Ttilde^2) L'_nu' = 2 int dln T_e [T_e/T_theta] F_los(nu Ttilde, T_e)/Ttilde^2,
+  with T_theta = (1+2g) T_e the angular time at the emission and Ttilde = 1 + (T - T_e)/T_theta. gsh: the
+  line-of-sight segments carry the constant factors of the lag of the reverse shock (lag_factor, App. C.6)"""
+  lte = np.linspace(np.log(T) - span, np.log(T), n)
+  w = np.full(n, lte[1] - lte[0]); w[[0, -1]] *= .5
+  out = np.zeros_like(nu)
+  for le, wi in zip(lte, w):
+    Te = np.exp(le)
+    Tth = (1. + 2.*g_phase(kd, k, Te))*Te
+    Tt = 1. + (T - Te)/Tth
+    out += 2.*wi*(Te/Tth)*los_extended(kd, k, Te, nu*Tt, which, lag=gsh)/Tt**2
+  return out
 
 
 def after_lB(kd, k):
@@ -327,6 +626,38 @@ def report():
 
 
 GUIDE_COL = {'SC': '#7b3fa0', 'FC': '#8c5a2b'}
+# guides of the index panels (2026-12-12, author: show the slopes actually present): name -> (label, colour, style)
+GUIDES = {'13': (r'$1/3$', '#7f7f7f', ':'), 'SC': (r'$b_{\rm SC}$', GUIDE_COL['SC'], '-.'),
+          'FC': (r'$b_{\rm FC}$', GUIDE_COL['FC'], '-.'), 'HL': (r'$b_{\rm HL}$', '#d17fb0', '-.'),
+          'half': (r'$-1/2$', '#1f8a8a', ':'), 'inj': (r'$-(p-1)/2$', '#9a8c00', ':'), 'cool': (r'$-p/2$', '#b03a48', ':')}
+
+
+def guide_values(kd, k):
+  """candidate segment indices of a panel: usual segments, tails of tab:indices, high-latitude segment after the crossing"""
+  ix = indices(kd, k)
+  v = {'13': 1/3, 'half': -0.5, 'inj': -(P - 1)/2, 'cool': -P/2, 'SC': ix['aSC'], 'FC': ix['aFC']}
+  a, b = AFTER[(kd, k)]
+  if a < -1:
+    v['HL'] = (b + 2)/(a + 1)
+  for name in ('SC', 'FC', 'HL'):                 # a tail index equal to a usual one is shown as the usual one
+    if name in v and any(abs(v[name] - v[u]) < 0.04 for u in ('13', 'half', 'inj', 'cool')):
+      del v[name]
+  return v
+
+
+def present(nu, curves, values, tol=0.04, min_dec=0.5):
+  """names of the candidate indices that a curve follows within tol over at least min_dec contiguous decades"""
+  out = []
+  for name, v in values.items():
+    for x, b in curves:
+      m = np.abs(b - v) < tol
+      if not m.any():
+        continue
+      edges = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0]))
+      if any(np.log10(x[j - 1]/x[i]) >= min_dec for i, j in zip(edges[::2], edges[1::2])):
+        out.append(name)
+        break
+  return out
 
 
 def tails_shown(kd, k):
@@ -346,22 +677,30 @@ def figure(out=OUT):
   matplotlib.use('Agg')
   import matplotlib.pyplot as plt
   from matplotlib.lines import Line2D
-  cols = ['#2a78d6', '#eb6834', '#3a9b5c']
-  nu = np.geomspace(1e-9, 1e6, 3000)
-  fig, axes = plt.subplots(4, 3, figsize=(7.2, 6.4), sharex=True,
-                           gridspec_kw=dict(height_ratios=[2.2, 1, 2.2, 1], hspace=0.08, wspace=0.27))
+  import aa_figstyle as aa                       # A&A pass (2026-12-14): 17 cm, vector PDF, no red-green
+  # times as the blue ramp of Figs. 4-5 (light -> dark with time), in place of blue / orange-red / green
+  cols = list(plt.cm.Blues([.45, .72, 1.]))
+  MUTED, INK, FS_LAB, FS_TICK, FS_ANN, LAB_GAP = '0.45', '0.15', 9., 8., 7., 8.5
+  nu = np.geomspace(1e-9, 1e6, 1500)
+  used = set()
+  fig, axes = plt.subplots(4, 3, figsize=(7.13, 6.3), sharex=True,
+                           gridspec_kw=dict(height_ratios=[2.2, 1, 2.2, 1], hspace=0.08, wspace=0.40))
+  fig.subplots_adjust(top=0.87)                   # before the guide names are placed in points
   for row, k in enumerate((0., 2.)):
     for col, kd in enumerate(('thin', 'thick', 'strat')):
       ax, axi = axes[2*row, col], axes[2*row + 1, col]
       hi = 0.
-      for c, T in zip(cols, T_OBS):
-        F, Fu, _ = observed(kd, k, T, nu)
+      curves = []
+      for c, T in zip(cols, T_OBS):              # observed spectra, summed over the latitudes (2026-12-11)
+        F, Fu = observed_full(kd, k, T, nu), observed_full(kd, k, T, nu, 'usual')
         for y, ls, lw in ((F, '-', 1.4), (Fu, '--', 0.9)):
           ok = y > 0
           ax.loglog(nu[ok], y[ok], color=c, lw=lw, ls=ls)
         ok = F > 0
         idx = np.gradient(np.log(F[ok]), np.log(nu[ok]))
         axi.semilogx(nu[ok], idx, color=c, lw=1.)
+        sel = F[ok] > 1e-5*F.max()                # where the curve is drawn
+        curves.append((nu[ok][sel], idx[sel]))
         hi = max(hi, F.max(), Fu.max())
       ax.set_ylim(hi*1e-6, hi*3)
       for c, T in zip(cols, T_OBS):               # self-absorption frequency of the shell (arrow: thick throughout)
@@ -370,41 +709,52 @@ def figure(out=OUT):
         if thick_all:
           ax.annotate('', xy=(xa*30, hi*1.2), xytext=(xa, hi*1.2),
                       arrowprops=dict(arrowstyle='->', color=c, lw=0.8))
-      for v in (1/3, -(P - 1)/2, -P/2):
-        axi.axhline(v, color='#52514e', lw=0.6, ls=':', zorder=1)
-      for v, cg in tails_shown(kd, k):            # alpha_SC, alpha_FC of tab:indices where the tail shows
-        axi.axhline(v, color=cg, lw=0.9, ls='-.', zorder=1.5)
+      vals = guide_values(kd, k)
+      shown = present(nu, curves, vals)
+      used.update(shown)
+      # only the segment indices that the shell spectra follow: grey dashed, named beside the panel as in
+      # Figs. 4-5 (A&A pass 2026-12-14: no colour key, no red-green pair), names spread LAB_GAP pt apart
+      levs = sorted(((vals[n], GUIDES[n][0]) for n in shown), reverse=True)
+      axi.set_ylim(-1.5, 0.6)
+      for v, _ in levs:
+        axi.axhline(v, color=MUTED, lw=0.8, ls='--', zorder=1.5)
+      y = [axi.transData.transform((0., v))[1]*72./fig.dpi for v, _ in levs]
+      z = list(y)
+      for _ in range(200):
+        moved = False
+        for i in range(len(z) - 1):
+          over = LAB_GAP - (z[i] - z[i + 1])
+          if over > 1e-3:
+            z[i] += over/2.; z[i + 1] -= over/2.; moved = True
+        if not moved:
+          break
+      for (v, t), y0, z0 in zip(levs, y, z):
+        axi.annotate(t, (1., v), xycoords=('axes fraction', 'data'), textcoords='offset points',
+                     xytext=(3., z0 - y0), ha='left', va='center', fontsize=FS_ANN, color=INK,
+                     annotation_clip=False)
+      print(f'  {kd} k={k:.0f}: guides', ', '.join(f'{n}={vals[n]:.3f}' for n in shown))
       if col == 2:
-        for v, lab in ((1/3, r'$1/3$'), (-(P - 1)/2, r'$-(p-1)/2$'), (-P/2, r'$-p/2$')):
-          axi.text(1.02, v, lab, transform=axi.get_yaxis_transform(), ha='left', va='center', fontsize=6.5,
-                   color='#52514e')
-        ax.text(1.04, 0.5, f'$k={k:.0f}$', transform=ax.transAxes, ha='left', va='center', fontsize=9, rotation=90)
+        ax.text(1.04, 0.5, f'$k={k:.0f}$', transform=ax.transAxes, ha='left', va='center', fontsize=FS_LAB, rotation=90)
       axi.set_ylim(-1.5, 0.6)
       axi.set_yticks([-1, -0.5, 0, 0.5])
       axi.set_yticklabels(['$-1$', '', '$0$', ''])
       if row == 0:
-        ax.set_title(TITLES[kd], fontsize=9)
+        ax.set_title(TITLES[kd].lower(), fontsize=FS_LAB)        # A&A: lower case in figures
       if col == 0:
-        ax.set_ylabel(r'$F_\nu/F^{\,\rm usual}_{\nu,\max}(T_{\rm dec})$', fontsize=8)
-        axi.set_ylabel('index', fontsize=8)
+        ax.set_ylabel(r'$F_\nu/F^{\,\rm usual}_{\nu,\max}(T_{\rm dec})$', fontsize=FS_LAB)
+        axi.set_ylabel('index', fontsize=FS_LAB)
       else:
         axi.set_yticklabels([])
   key = [Line2D([], [], color='k', lw=1.4), Line2D([], [], color='k', lw=0.9, ls='--')] + \
-        [Line2D([], [], color=c, lw=1.4) for c in cols] + \
-        [Line2D([], [], color=GUIDE_COL[n], lw=0.9, ls='-.') for n in ('SC', 'FC')] + \
-        [Line2D([], [], color='k', lw=0.8, ls=':')]
-  labs = ['shell', 'usual model'] + [rf'$T/T_{{\rm dec}}={a:g}$' for a in T_OBS] + \
-         [r'$b_{\rm SC}$', r'$b_{\rm FC}$', r'$\nu_{\rm a}$']
-  fig.legend(key, labs, loc='upper center', ncol=8, fontsize=7, frameon=False, handlelength=1.8,
-             columnspacing=1.2, bbox_to_anchor=(0.5, 0.955))
+        [Line2D([], [], color=c, lw=1.4) for c in cols] + [Line2D([], [], color='k', lw=0.8, ls=':')]
+  labs = ['shell', 'usual model'] + [rf'$T/T_{{\rm dec}}={a:g}$' for a in T_OBS] + [r'$\nu_{\rm a}$']
+  fig.legend(key, labs, loc='lower center', ncol=6, fontsize=FS_LAB - 1, frameon=False, handlelength=1.8,
+             columnspacing=1.2, bbox_to_anchor=(0.5, 0.905))
   for ax in axes[-1]:
-    ax.set_xlabel(r'$\nu/\nu^{\rm usual}_\mathrm{m}(T_{\rm dec})$', fontsize=8)
+    ax.set_xlabel(r'$\nu/\nu^{\rm usual}_\mathrm{m}(T_{\rm dec})$', fontsize=FS_LAB)
   for ax in axes.ravel():
-    ax.tick_params(labelsize=7)
-  fig.subplots_adjust(top=0.89)
-  os.makedirs(os.path.dirname(out), exist_ok=True)
-  fig.savefig(out, dpi=300, bbox_inches='tight')
-  return out
+    ax.tick_params(which='both', labelsize=FS_TICK)
+  return aa.save(fig, out)
 
 
 if __name__ == '__main__':
