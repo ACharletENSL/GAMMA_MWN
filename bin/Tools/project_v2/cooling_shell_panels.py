@@ -15,7 +15,7 @@ F.1 (fig:spectrum_bpl), in one row of four (2026-11-06).
              power law to them (Figs. E.1, F.1)
 
 THE NORMALIZATION divides out what only rescales the curves:
-  Fig. 4  f_e = dN_e/(N_e dln gma_e), the quantity of Eqs. bpl_FC - bpl_finite;
+  Fig. 4  N_e^-1 dN_e/dgma_e (= f_e/gma_e, JG meeting 2026-12-15), the quantity of Eqs. bpl_FC - bpl_finite;
   Fig. 5  L'_nu'/(p'_syn(t') N_e) = int f_e k(gma_nu'^2/gma^2) dln gma (Eq. Lnu_shell), at
           u = nu'/nu'_syn(gma_e = 1, t') = gma_nu'^2, so each spectral break sits at the
           square of its Fig. 4 abscissa. The field decay and the growth of N_e are out.
@@ -439,7 +439,7 @@ def slope(xv, yv):
 WIDTH = 7.24
 # A&A pass (2026-12-14): Figs. 4-5 and B.1 printed at 17 cm (width=17cm) at scale 1
 W_REG, H_REG = 6.62, 4.5
-W_BPL, H_BPL = 7.10, 4.2
+W_BPL, H_BPL = 6.90, 4.2
 # {,}: no space after the comma of a subscript (mathtext)
 REGIME = {'FC': r'$\gamma_{{\rm m}{,}0}I_{{\rm dyn}{,}0}=10^3$',
           'SC': r'$\gamma_{{\rm m}{,}0}I_{{\rm dyn}{,}0}=10^{-2}$'}
@@ -539,7 +539,7 @@ def _flat(draw, A, breaks, slopes, nudge, slope_ticks, outdir, fname, show):
 def _row(draw, A, sl, key, outdir, fname, show):
   '''Figs. E.1, F.1: fast cooling, then slow cooling, each continuous | finite injection'''
   fig = plt.figure(figsize=(WIDTH, 2.75))
-  gs = fig.add_gridspec(2, 5, height_ratios=[2.2, 1.], width_ratios=[1, 1, .34, 1, 1],
+  gs = fig.add_gridspec(2, 5, height_ratios=[2.2, 1.], width_ratios=[1, 1, .6, 1, 1],
                         hspace=.07, wspace=.05, left=.075, right=.925, top=.83, bottom=.14)
   head = {}
   for i, (reg, col) in zip((0, 1, 3, 4), (('FC', 0), ('FC', 1), ('SC', 0), ('SC', 1))):
@@ -597,20 +597,26 @@ G_SLOPES = {'FC': ((-2./3., r'$-p_{\rm FC}$'), (-2., r'$-2$'), (-P, r'$-p$'),
                    (-(P + 1.), r'$-(p+1)$')),
             'SC': ((.5, r'$-p_{\rm SC}$'), (-P, r'$-p$'), (-(P + 1.), r'$-(p+1)$'))}
 XLIM_G = (2., 3e9)
-YLIM_F = {'FC': (1e-5, 8.), 'SC': (2e-7, 8.)}
+# per-electron dN_e/dgma_e = f_e/gma_e (JG meeting 2026-12-15: f_e dropped from the text; the figures show N_e^-1 dN_e/dgma_e)
+YLIM_F = {'FC': (3e-13, .4), 'SC': (3e-17, 5e-4)}
+FLOOR_F = {'FC': 1e-5, 'SC': 1e-8}     # f_e below it is not drawn (as in the former f_e panels: the sharp low-energy drop)
+
+
+def _pg(g, f, reg):
+  '''N_e^-1 dN_e/dgma_e = f_e/gma_e, where f_e is above the floor'''
+  return np.where(f >= FLOOR_F[reg], f/g, np.nan)
 SL_LIM_G = (-4.3, 1.3)
-F_LAB = r'$f_{\rm e}$'
+F_LAB = r'$\mathcal{N}_{\rm e}^{-1}\,{\rm d}\mathcal{N}_{\rm e}/{\rm d}\gamma_{\rm e}$'
 AX_G = dict(xlim=XLIM_G, xlab=r'$\gamma_{\rm e}$', xlab_small=0, ylab=F_LAB, ticks=(1, 10), step=2)
+# narrow panels of Fig. B.1: the label on two lines, shorter than the panel
+AX_GB = dict(AX_G, ylab=r'$\mathcal{N}_{\rm e}^{-1}$' + '\n' + r'${\rm d}\mathcal{N}_{\rm e}/{\rm d}\gamma_{\rm e}$')
 KEY_SPLIT = [plt.Line2D([], [], color=GREY, lw=1.6, label='1 (end of injection)'),
              plt.Line2D([], [], label='old electrons', **OLD_LS),
              plt.Line2D([], [], label='young electrons', **YOUNG_LS)]
 
 
 def _ylab_col0(axN, axS, yl, sl):
-  if yl == F_LAB:                               # one symbol: read horizontally
-    axN.set_ylabel(yl, fontsize=FS_LAB, rotation=0, ha='right', va='center', labelpad=5.)
-  else:
-    axN.set_ylabel(yl, fontsize=FS_LAB)
+  axN.set_ylabel(yl, fontsize=FS_LAB)
   axS.set_ylabel(sl, fontsize=FS_ANN + .5, labelpad=2.)
 
 
@@ -628,31 +634,31 @@ def _draw_distribution(reg, col, axN, axS, ylim=None):
   finite = col == 1
   if finite:
     g, f = f_exact(1. + DINJ, reg, False)
-    axN.loglog(g, f, color=GREY, lw=1.4, zorder=2)
+    axN.loglog(g, _pg(g, f, reg), color=GREY, lw=1.4, zorder=2)
   for t in TIMES[(reg, col)]:
     x = 1. + t
     g, f = f_exact(x, reg, finite)
-    cur, = axN.loglog(g, f, color=COL[t], lw=1.5, zorder=3)
+    cur, = axN.loglog(g, _pg(g, f, reg), color=COL[t], lw=1.5, zorder=3)
     s = slope(g, f/g)                           # of dN/dgma, as the text quotes them
     s[~np.isfinite(s) | (s < SL_LIM_G[0]) | (s > SL_LIM_G[1])] = np.nan
     axS.semilogx(g, s, color=COL[t], lw=1.2, zorder=3)
     if not finite and t == T_SPLIT:
       ge, _, fo, fy = old_young(x, reg)
-      axN.loglog(ge, np.where(fo > 0, fo, np.nan), **OLD_LS)
-      axN.loglog(ge, np.where(fy > 0, fy, np.nan), **YOUNG_LS)
+      axN.loglog(ge, _pg(ge, fo, reg), **OLD_LS)
+      axN.loglog(ge, _pg(ge, fy, reg), **YOUNG_LS)
     after = finite and t > DINJ
     if t in OVER_BPL[(reg, col)]:
       pieces, _ = bpl_pieces(x, reg, after)
       gb = np.geomspace(min(q[0] for q in pieces), max(q[1] for q in pieces), 800)
       fb = eval_pieces(gb, pieces)
-      axN.loglog(gb, np.where(fb > 0, fb, np.nan), **BPL_LS)
+      axN.loglog(gb, _pg(gb, fb, reg), **BPL_LS)
     pieces, _ = bpl_pieces(x, reg, after)
-    _draw_guides(axN, [(lo, min(hi, g[-1]), 2.*al) for lo, hi, _, al in pieces], _interp_log(g, f),
-                 F_EXP, r'\gamma_{\rm e}', .5, ylim, cur, 0 if t in GUIDES[(reg, col)] else 1, t)
+    _draw_guides(axN, [(lo, min(hi, g[-1]), 2.*al - 1.) for lo, hi, _, al in pieces], _interp_log(g, f/g),
+                 {k - 1.: v for k, v in F_EXP.items()}, r'\gamma_{\rm e}', .5, ylim, cur, 0 if t in GUIDES[(reg, col)] else 1, t)
     if t in NAMED[(reg, col)]:
       _, br = bpl_pieces(x, reg, after)
       cb = col if after else 0
-      _mark_breaks(axN, lambda v: np.clip(v, g[0]*1.03, g[-1]/1.03), _interp_log(g, f),
+      _mark_breaks(axN, lambda v: np.clip(v, g[0]*1.03, g[-1]/1.03), _interp_log(g, f/g),
                    _named_g(br, reg, cb, g, f), G_BREAKS[(reg, cb)], COL[t])
   axN.set_ylim(*ylim)
   axS.set_ylim(*SL_LIM_G)
@@ -731,7 +737,7 @@ def fig_spectrum(outdir=OUTDIR, fname='cooling_shell_spectrum.png', show=False):
 
 # --- Figs. 4-5 merged per regime (meeting 2026-11-10): distribution above spectrum ----
 FIG_REGIME = {'FC': 'cooling_shell_FC.png', 'SC': 'cooling_shell_SC.png'}
-YLIM_REG = {'FC': ((1e-5, 8.), (1e-6, 8.)), 'SC': ((1e-8, 8.), (1e-8, 8.))}   # (f_e, L'), author 2026-11-10
+YLIM_REG = {'FC': (YLIM_F['FC'], (1e-6, 8.)), 'SC': (YLIM_F['SC'], (1e-8, 8.))}   # (N_e^-1 dN_e/dgma_e, L')
 # guides placed by hand (author 2026-11-10): (regime, 0 distribution | 1 spectrum, column) -> specs
 P2 = -P/2.
 GUIDE_MANUAL = {
@@ -776,13 +782,16 @@ GUIDE_EXPLICIT = {
 }
 
 
-def _explicit_guides(ax, specs, table):
+def _explicit_guides(ax, specs, table, per_gamma=False):
+  '''per_gamma: the specs were read off the plot of f_e; the plotted quantity is now f_e/gma_e, so every
+  line is sheared by -log gma (exponent - 1, ordinate - abscissa), at the same position relative to the curves'''
   for e, (xm, ym), h, (xl, yl), *opt in specs:
     xx = np.linspace(xm - h, xm + h, 2)
-    ax.plot(10.**xx, 10.**(ym + e*(xx - xm)), **GUIDE_LS)
+    sh = 1. if per_gamma else 0.
+    ax.plot(10.**xx, 10.**(ym - sh*xm + (e - sh)*(xx - xm)), **GUIDE_LS)
     box = opt and opt[0].get('box')               # semi-transparent white box over a crossed line (author 2026-11-11)
     o = opt[0] if opt else {}
-    ax.text(10.**xl, 10.**yl, f'${_exp_label(e, table)}$', ha=o.get('ha', 'center'), va=o.get('va', 'center'),
+    ax.text(10.**xl, 10.**(yl - sh*xl), f'${_exp_label(e, table)}$', ha=o.get('ha', 'center'), va=o.get('va', 'center'),
             fontsize=FS_ANN,
             color='0.3', zorder=7,
             bbox=dict(boxstyle='square,pad=0.15', fc='w', ec='none', alpha=.75) if box else None)
@@ -812,7 +821,7 @@ def fig_regime(reg, outdir=OUTDIR, fname=None, show=False, guides='explicit'):
   _guides(axs[4], U_SLOPES[reg], U_NUDGE[reg])
   if guides == 'explicit':
     for (row, col), ax in (((0, 0), axs[0, 0]), ((0, 1), axs[0, 1]), ((1, 0), axs[3, 0]), ((1, 1), axs[3, 1])):
-      _explicit_guides(ax, GUIDE_EXPLICIT[(reg, row, col)], F_EXP if row == 0 else U_EXP)
+      _explicit_guides(ax, GUIDE_EXPLICIT[(reg, row, col)], F_EXP if row == 0 else U_EXP, per_gamma=row == 0)
   elif guides:
     for ax in (axs[0, 0], axs[0, 1], axs[3, 0], axs[3, 1]):
       _place_guides(ax)
@@ -847,11 +856,11 @@ def _draw_distribution_bpl(reg, col, axN, axS):
   for t in BPL_TIMES[(reg, col)]:
     x = 1. + t
     g, f = f_exact(x, reg, finite)
-    axN.loglog(g, f, color=COL[t], lw=1.5, zorder=3)
+    axN.loglog(g, _pg(g, f, reg), color=COL[t], lw=1.5, zorder=3)
     pieces, _ = bpl_pieces(x, reg, finite and t > DINJ)
     gb = np.geomspace(min(q[0] for q in pieces), max(q[1] for q in pieces), 800)
     fb = eval_pieces(gb, pieces)
-    axN.loglog(gb, np.where(fb > 0, fb, np.nan), **BPL_LS)
+    axN.loglog(gb, _pg(gb, fb, reg), **BPL_LS)
     r = eval_pieces(g, pieces)/np.where(f > 0, f, np.nan)
     # the lowest Lorentz factors differ by ~1 %: not a segment of the distribution
     r[(g < 1.05*g[0]) | (g > g[-1]/1.05)] = np.nan
@@ -861,7 +870,7 @@ def _draw_distribution_bpl(reg, col, axN, axS):
 
 
 def fig_distribution_bpl(outdir=OUTDIR, fname='cooling_shell_bpl.png', show=False):
-  return _row(_draw_distribution_bpl, AX_G, r'$f_{\rm e}^{\,{\rm BPL}}/f_{\rm e}^{\,{\rm num}}$', KEY_BPL,
+  return _row(_draw_distribution_bpl, AX_GB, r'BPL / num.', KEY_BPL,
               outdir, fname, show)
 
 
@@ -897,10 +906,10 @@ def fig_bpl(outdir=OUTDIR, fname='cooling_bpl.png', show=False):
   (bottom block) against their broken power laws, fast cooling | slow cooling, each continuous | impulsive,
   one key and one set of headers for both blocks'''
   fig = plt.figure(figsize=(W_BPL, H_BPL))
-  gs = fig.add_gridspec(5, 5, height_ratios=[1.75, .9, .95, 1.75, .9], width_ratios=[1, 1, .34, 1, 1],
+  gs = fig.add_gridspec(5, 5, height_ratios=[1.75, .9, .95, 1.75, .9], width_ratios=[1, 1, .6, 1, 1],
                         hspace=.07, wspace=.05, left=.075, right=.925, top=.86, bottom=.08)
   head = {}
-  blocks = ((0, _draw_distribution_bpl, AX_G, r'$f_{\rm e}^{\,{\rm BPL}}/f_{\rm e}^{\,{\rm num}}$'),
+  blocks = ((0, _draw_distribution_bpl, AX_GB, r'BPL / num.'),
             (3, _draw_spectrum_bpl, AX_U, r"$L_{\nu}/L^{\,{\rm full}}_{\nu}$"))
   for row, draw, A, sl in blocks:
     for i, (reg, col) in zip((0, 1, 3, 4), (('FC', 0), ('FC', 1), ('SC', 0), ('SC', 1))):
