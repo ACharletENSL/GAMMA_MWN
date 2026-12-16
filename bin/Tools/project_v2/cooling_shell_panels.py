@@ -588,7 +588,7 @@ G_BREAKS = {  # table break -> quantity (MARK)
   ('FC', 1): {'low': 'c,ad', 'hi': 'c,l'},
   ('SC', 1): {'low': 'm,ad', 'adf': 'm,l', 'hi': 'c,ad', 'top': 'c,l'}}
 G_LAB = {'c,ad': r'$\gamma_{\rm c{,}ad}$', 'm,ad': r'$\gamma_{\rm m{,}ad}$',
-         'cFC': r'$\tilde{\gamma}_{\rm c}$', 'cSC': r'$\tilde{\gamma}_{\rm c}$',
+         'cFC': r'$\gamma_{\rm c}$', 'cSC': r'$\gamma_{\rm c}/(p-1)$',  # slow cooling break at gamma_c/(p-1)
          'm,i': r'$\gamma_{\rm m}$', 'c,l': r'$\gamma_{\rm c{,}f}$',
          'm,l': r'$\gamma_{\rm m{,}f}$'}
 G_NUDGE = {'FC': {r'$-p_{\rm FC}$': 1., r'$-2$': 2., r'$-p$': -1.5, r'$-(p+1)$': -2.},
@@ -830,7 +830,8 @@ def fig_regime(reg, outdir=OUTDIR, fname=None, show=False, guides='explicit'):
   p, q = axs[0, 0].get_position(), axs[0, 1].get_position()
   fig.text(.5*(p.x0 + q.x1), p.y1 + .118, {'FC': 'fast cooling, ', 'SC': 'slow cooling, '}[reg] + REGIME[reg],
            ha='center', va='bottom', fontsize=FS_LAB, color=INK)
-  _key(fig, (.5*(p.x0 + q.x1), p.y1 + .035), ALL_T, KEY_SPLIT + KEY_LOS, .04, G_LAB)
+  _key(fig, (.5*(p.x0 + q.x1), p.y1 + .035), ALL_T, KEY_SPLIT + KEY_LOS, .04,
+       G_LAB if reg == 'FC' else dict(G_LAB, cFC=G_LAB['cSC']))  # one key symbol for the cooling break
   return _save(fig, outdir, fname or FIG_REGIME[reg], show)
 
 
