@@ -589,7 +589,10 @@ def nu_a(kd, k, T):
   x = np.geomspace(1e-12, 1e8, 20001)
   s, an, _ = lines_shell(kd, k, T)
   ell = evaluate(s, an, x)
-  thick = 4*np.pi*ME*num**2*x**2*np.maximum(gm*np.sqrt(x), np.sqrt(2))/(Sig*psyn)
+  # 2026-12-17 (author, GS02 / Rahaman+2025): on the 1/3 segment below the lowest break, the absorbing electrons sit at
+  # the lowest Lorentz factor, so the optically thick flux grows as nu^2 gamma_low there (was gamma_nu' ~ nu^(1/2))
+  x_low = max([sg[1] for sg in s if sg[0] == 0.] + [0.])
+  thick = 4*np.pi*ME*num**2*x**2*np.maximum(gm*np.sqrt(np.maximum(x, x_low)), np.sqrt(2))/(Sig*psyn)
   over = np.nonzero((thick > ell) & (ell > 0))[0]
   thick_all = len(over) == 0                    # optically thick up to the highest frequency of the shell
   xa = x[ell > 0].max() if thick_all else x[over[0]]
