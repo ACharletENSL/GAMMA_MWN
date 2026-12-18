@@ -351,12 +351,17 @@ def segment_K(kd, k, T, which, segs, during, a_of, T_lag):
     if hi <= lo:
       Ks.append(1.); continue
     xm = np.sqrt(max(lo, hi*1e-6 if np.isfinite(hi) else lo)*(hi if np.isfinite(hi) else 10*lo))
-    a = a_of(xm, b)
+    # 2026-12-18: the temporal index a is the secant of the light curve over the delay of the population, from
+    # T/(1 + kappa) to T (a_of), not its local slope at T: across the end of an injection (thin shells just after
+    # their crossing, index +3.4 -> -2.0) the delayed electrons are seen in the earlier phase, so that K stays
+    # continuous (it jumped from 0.46 to 1.03 at the crossing of the thin shell in the uniform medium)
     if during and (abs(b + P/2) < 1e-9 or (abs(b + .5) < 1e-9 and Q < 1)):
+      a = a_of(xm, b, kap_new)
       Ks.append(float(K_pop(a, b, g_phase(kd, k, T_state), kap_new)))        # radiated at the shock
     elif (abs(b - lo13) < 1e-9 and lo >= 1. - 1e-9) or (abs(b - 1/3) < 1e-9 and (which == 'usual' or hi >= 1. - 1e-9)):
       e = e_inj if abs(b - lo13) < 1e-9 else e_low
       w = u**e
+      a = a_of(xm, b, float(np.sum(w*kap)/np.sum(w)))
       Kp = K_pop(a, b, g_phase(kd, k, T_state), kap)
       Ks.append(float(np.sum(w*Kp)/np.sum(w)))
     else:
@@ -393,9 +398,73 @@ def _bpl_levels(segs, anchor):
   return segs, x, evaluate(segs, anchor, x)
 
 
+def cooled_segments(kd, k, T, which, cool, during, a_of, T_lag, per_dec=10, n_dec=6):
+  """cooled segments of the newest electrons (above nu'_c = Q^2 during an injection) with a lag factor that varies
+  with frequency (2026-12-18, author): the electrons radiating at nu were injected within the last fraction
+  (nu_c/nu)^(1/2) of the dynamical time (gamma_e = gamma_c t'/(t'-t'_i)), so the factor averages K_pop over the
+  elements of that age, from the electrons of the last dynamical time at nu_c to those at the shock far above it.
+  Returned as sub-segments whose index is that of the segment plus d ln K/d ln nu: the spectrum stays continuous at
+  nu_c, where the factor joins that of the segment below"""
+  ix = indices(kd, k)
+  Tx = T_cross(kd, k)
+  ext = kd == 'thin' and T < Tx
+  T_now = T_lag if ext else T
+  gc = G[kd](k)
+  qc = (1 + 2*gc)/(1 + gc)
+  g = g_phase(kd, k, Tx if ext else T)
+  nu_c = min(c[0] for c in cool)
+  base = lambda v: [c[2] for c in cool if c[0] <= v*(1 + 1e-9)][-1]
+  lv = np.log(nu_c) + np.linspace(0., n_dec*np.log(10.), n_dec*per_dec + 1)
+  u_tab = np.linspace(1e-6, 1., 41)               # delay of the element injected at u, tabulated once
+  eps_tab = np.array([_eps(kd, k, T_now*x_**qc) for x_ in u_tab])
+  s_ = np.linspace(0., 1., 41)
+  lK, a_cache = [], {}
+  for l in lv:
+    v = np.exp(l)
+    wa = np.sqrt(nu_c/v)                          # age window, in units of the dynamical time t'_f
+    u = np.maximum(1. - wa*s_, 1e-6)
+    kap = np.interp(u, u_tab, eps_tab)*u**qc
+    w = u**ix['kN']
+    b = base(v)
+    if b not in a_cache:                          # temporal index of the segment, once per segment
+      a_cache[b] = a_of(np.sqrt(nu_c*v) if v > nu_c else 2*nu_c, b, _eps(kd, k, T_now))
+    a = a_cache[b]
+    lK.append(np.log(np.sum(w*K_pop(a, b, g, kap))/np.sum(w)))
+  lK = np.array(lK)
+  out = []
+  for i in range(len(lv) - 1):
+    v0, v1 = np.exp(lv[i]), np.exp(lv[i + 1])
+    out.append((v0, v1, base(np.sqrt(v0*v1)) + (lK[i + 1] - lK[i])/(lv[i + 1] - lv[i])))
+  # base indices beyond the grid, and the breaks of the base segments inside it
+  out.append((np.exp(lv[-1]), np.inf, cool[-1][2]))
+  return out
+
+
 def apply_lag(kd, k, T, which, segs, anchor, during, a_of, T_lag):
   """scale each segment by its lag factor and rebuild the spectrum: lower envelope of the scaled segment lines where
-  the spectrum is concave (index decreasing with frequency), joins of adjacent lines otherwise"""
+  the spectrum is concave (index decreasing with frequency), joins of adjacent lines otherwise. The cooled segments
+  of the newest electrons (during an injection) get a factor varying with frequency (cooled_segments)"""
+  cool = []
+  if during:
+    Tx = T_cross(kd, k)
+    Q = state(kd, k, Tx if (kd == 'thin' and T < Tx) else T)[1]
+    nu_c = Q**2
+    cool = sorted([s_ for s_ in segs if s_[0] >= nu_c*(1 - 1e-9) and s_[1] > s_[0]
+                   and (abs(s_[2] + P/2) < 1e-9 or (abs(s_[2] + .5) < 1e-9 and Q < 1))], key=lambda s_: s_[0])
+    if cool:
+      xs = np.sqrt(cool[0][0]*min(cool[0][1], 10*cool[0][0]))
+      L_ref = evaluate(segs, anchor, np.array([cool[0][0]]))[0]
+      segs = [s_ for s_ in segs if s_ not in cool]
+      if not segs:
+        return segs, anchor
+      anchor = (cool[0][0], L_ref)
+  segs, anchor = _apply_lag_const(kd, k, T, which, segs, anchor, during, a_of, T_lag)
+  if cool:
+    segs = segs + cooled_segments(kd, k, T, which, cool, during, a_of, T_lag)
+  return segs, anchor
+
+
+def _apply_lag_const(kd, k, T, which, segs, anchor, during, a_of, T_lag):
   segs_s, x, L = _bpl_levels(segs, anchor)
   Ks = segment_K(kd, k, T, which, segs_s, during, a_of, T_lag)
   if all(abs(K_ - 1.) < 1e-6 for K_ in Ks):
@@ -440,15 +509,17 @@ def observed(kd, k, T, nu, during=None, part='all', lag=False, T_lag=None):
     dur = info['during']
     if kd == 'thin' and during:                 # crossing-time shape extended back with the injection laws
       ai, bi, _ = inj_indices(kd, k)
-      a_of = lambda which: (lambda xi, b: bi - b*ai)
+      a_of = lambda which: (lambda xi, b, kap=0.: bi - b*ai)
     else:
       def a_of(which):
-        i_w = 0 if which == 'shell' else 1
-        def a(xi, b, eps=0.02):
+        def a(xi, b, kap=0.):
+          # secant of the line-of-sight light curve (no lag) at the observed frequency of the segment, back over the
+          # delay ln(1 + kappa) of its electrons (at least 0.02), through the end of an injection if there is one
           v = np.array([xi*np.exp(lnu)])
-          Fp = observed(kd, k, T*np.exp(eps), v, during)[i_w][0]
-          Fm = observed(kd, k, T*np.exp(-eps), v, during)[i_w][0]
-          return np.log(max(Fp, 1e-300)/max(Fm, 1e-300))/(2*eps) if Fp > 0 and Fm > 0 else 0.
+          eps = max(np.log1p(kap), 0.02)
+          F0 = los_extended(kd, k, T, v, which)[0]
+          Fm = los_extended(kd, k, T*np.exp(-eps), v, which)[0]
+          return np.log(F0/Fm)/eps if F0 > 0 and Fm > 0 else 0.
         return a
     TL = T if T_lag is None else T_lag
     s, an = apply_lag(kd, k, T, 'shell', s, an, dur, a_of('shell'), TL)
@@ -714,6 +785,10 @@ def figure(out=OUT):
                       arrowprops=dict(arrowstyle='->', color=c, lw=0.8))
       vals = guide_values(kd, k)
       shown = present(nu, curves, vals)
+      if 'HL' in shown:                           # b_HL is a segment of the times after the crossing only (2026-12-18:
+        after = [cv for cv, T in zip(curves, T_OBS) if T > T_cross(kd, k)]   # the cooled segment, slightly
+        if 'HL' not in present(nu, after, {'HL': vals['HL']}):             # steepened by the delays, matched it)
+          shown.remove('HL')
       used.update(shown)
       # only the segment indices that the shell spectra follow: grey dashed, named beside the panel as in
       # Figs. 4-5 (A&A pass 2026-12-14: no colour key, no red-green pair), names spread LAB_GAP pt apart
