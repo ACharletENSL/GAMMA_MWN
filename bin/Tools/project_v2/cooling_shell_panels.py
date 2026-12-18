@@ -494,7 +494,8 @@ def _key(fig, xy, times, styles, dy=0., breaks=None):
   fig.legend(handles=h + styles, ncol=len(h) + len(styles), bbox_to_anchor=(xy[0], xy[1] + dy),
              **KW_KEY)
   if breaks:
-    h = [plt.Line2D([], [], marker=MARK[q], label=breaks[q], **MARK_KW) for q in KEY_BREAKS]
+    h = [plt.Line2D([], [], marker=MARK[q], label=breaks[q], **dict(MARK_KW, ms=MARK_MS[MARK[q]]))
+         for q in KEY_BREAKS]
     fig.legend(handles=h, ncol=len(h), bbox_to_anchor=xy, **dict(KW_KEY, handlelength=1.,
                                                                  columnspacing=1.4))
 
@@ -573,45 +574,26 @@ KEY_BREAKS = ('c,ad', 'm,ad', 'm,l', 'cFC')
 def _mark_breaks(ax, at, value, br, quantities, color='w'):
   '''queue a marker on the exact curve at each break of the broken power law, filled with the colour of that
   curve (referee read 2026-12-14: white markers on four curves did not say which curve they mark); the key keeps
-  them white. Drawn by _draw_marks once the panel's ranges are set.'''
+  them white. Drawn by _draw_marks, smallest on top.'''
   for k, q in quantities.items():
     xb = at(br[k])
     ax.__dict__.setdefault('_marks', []).append((xb, value(xb), MARK[q], color))
 
 
-MARK_SEP = 8.          # pt: two markers closer than this are split above and below their curve
-MARK_SPLIT = 5.5       # pt: half the vertical split
-HALO = 2.4             # pt: white rim around each marker, to separate it from the lines and the other markers
+# overlapping markers (author 2026-12-18): drawn at their breaks, the smaller always above the bigger (circle above
+# the diamond, pentagon above the square); the sizes differ so that the one below still shows around it
+MARK_MS = {'D': 6.6, 's': 6.2, 'o': 4.6, 'p': 4.8, '^': 5., 'v': 5.}
+HALO = 1.6             # pt: white rim around each marker, to separate it from the lines and the marker below
 
 
 def _draw_marks(ax):
-  '''the queued markers; a group of overlapping markers is spread vertically, alternately above and below the
-  curve, each joined to its break on the curve by a short line, so that none hides another'''
-  marks = [m for m in getattr(ax, '_marks', []) if ax.get_xlim()[0] <= m[0] <= ax.get_xlim()[1]]
-  if not marks:
-    return
-  fig = ax.figure
-  px = fig.dpi/72.
-  P = ax.transData.transform([(x, y) for x, y, *_ in marks])
-  order = np.argsort(P[:, 0])
-  groups, cur = [], [order[0]]
-  for i in order[1:]:
-    if np.hypot(*(P[i] - P[cur[-1]])) < MARK_SEP*px:
-      cur.append(i)
-    else:
-      groups.append(cur); cur = [i]
-  groups.append(cur)
-  inv = ax.transData.inverted()
-  for g in groups:
-    n = len(g)
-    for j, i in enumerate(g):
-      dy = 0. if n == 1 else (1. if j % 2 == 0 else -1.)*MARK_SPLIT*px*(1 + j//2)
-      x, y, mk, col = marks[i]
-      xm, ym = inv.transform((P[i][0], P[i][1] + dy))
-      if dy:
-        ax.plot([x, xm], [y, ym], color=INK, lw=.8, zorder=5.8, solid_capstyle='butt')
-      ax.plot([xm], [ym], marker=mk, zorder=5.9, ls='none', ms=MARK_KW['ms'] + HALO, mfc='w', mec='w', mew=0.)
-      ax.plot([xm], [ym], marker=mk, zorder=6, **dict(MARK_KW, mfc=col))
+  '''the queued markers, largest first, so that a smaller marker always lies above a bigger one'''
+  x0, x1 = ax.get_xlim()
+  marks = [m for m in getattr(ax, '_marks', []) if x0 <= m[0] <= x1]
+  for k, (x, y, mk, col) in enumerate(sorted(marks, key=lambda m: -MARK_MS[m[2]])):
+    z = 6. + .01*k
+    ax.plot([x], [y], marker=mk, zorder=z - .005, ls='none', ms=MARK_MS[mk] + HALO, mfc='w', mec='w', mew=0.)
+    ax.plot([x], [y], marker=mk, zorder=z, **dict(MARK_KW, ms=MARK_MS[mk], mfc=col))
 
 
 def _interp_log(xs, ys):
