@@ -42,6 +42,7 @@ RESULTS (main(), ~15 s): see report().
 
 import os
 import numpy as np
+import matplotlib
 import matplotlib.pyplot as plt
 import aa_figstyle as aa   # A&A: 17 cm, vector PDF (author 2026-12-14)
 from matplotlib.transforms import Bbox
@@ -736,101 +737,224 @@ def fig_spectrum(outdir=OUTDIR, fname='cooling_shell_spectrum.png', show=False):
 
 
 # --- Figs. 4-5 merged per regime (meeting 2026-11-10): distribution above spectrum ----
+# Rework 2026-12-18 (author: white space, guides away from their curves, labels on lines, panels too flat):
+# taller figure, x and y ranges per panel, guides anchored to the plotted curves, labels placed clear of every line.
 FIG_REGIME = {'FC': 'cooling_shell_FC.png', 'SC': 'cooling_shell_SC.png'}
-YLIM_REG = {'FC': (YLIM_F['FC'], (1e-6, 8.)), 'SC': (YLIM_F['SC'], (1e-8, 8.))}   # (N_e^-1 dN_e/dgma_e, L')
-# guides placed by hand (author 2026-11-10): (regime, 0 distribution | 1 spectrum, column) -> specs
-P2 = -P/2.
-GUIDE_MANUAL = {
-  ('FC', 0, 0): [dict(t=.3, e=-P, side=-1., fac=2.5)],
-  ('FC', 1, 0): [dict(t=.3, e=P2, side=-1., fac=2.5),
-                 dict(t=.3, e=-.5, side=-1., fac=3., text='below', dx=1.)],
-  ('FC', 1, 1): [dict(t=.3, e=1./3., side=-1., fac=2.5),
-                 dict(t=.3, e=-.5, side=1., fac=2.5),
-                 dict(t=.3, e=P2, side=1., fac=2.5)],
-  ('SC', 0, 0): [dict(t=.3, e=-P, side=-1., fac=2.5)],
-  ('SC', 0, 1): [dict(t=.3, e=-P, side=1., fac=3.)],
-  ('SC', 1, 0): [dict(t=.3, e=P2, side=-1., fac=2.5)],
-  ('SC', 1, 1): [dict(t=.3, e=P2, side=1., fac=3.),
-                 dict(t=.3, e=1./3., side=-1., fac=3.)],
+H_REG2 = 5.4                                    # in (was 4.5)
+HR_REG = [2.7, 1., .62, 2.7, 1.2]               # value, slope, gap, value, index
+# (regime, 0 distribution | 1 spectrum, column) -> x range, y range, tick step (decades)
+LIM_REG = {
+  ('FC', 0, 0): ((2., 3e8), (2e-13, 5e-2), 2), ('FC', 0, 1): ((2., 3e6), (3e-12, 1.), 1),
+  ('SC', 0, 0): ((1e3, 3e9), (1e-18, 2e-3), 2), ('SC', 0, 1): ((1e3, 3e9), (1e-17, 3e-3), 2),
+  ('FC', 1, 0): ((1e-1, 3e15), (1e-6, 3.), 4), ('FC', 1, 1): ((1e-1, 3e13), (1e-6, 30.), 4),
+  ('SC', 1, 0): ((1e3, 3e19), (1e-8, 3.), 4), ('SC', 1, 1): ((1e3, 3e19), (1e-8, 30.), 4)}
+SL_LIM_G2 = (-4.1, 1.)
+YLIM_REG = {reg: (LIM_REG[(reg, 0, 0)][1], LIM_REG[(reg, 1, 0)][1]) for reg in ('FC', 'SC')}
+
+# guides anchored to the curves (author's choice of segments and curves, 2026-11-11, kept):
+# (slope of the PLOTTED quantity, curve time, centre log10 x, half length in log10 x, side +1 above / -1 below)
+N_EXP = {k - 1.: v for k, v in F_EXP.items()}   # slope of N_e^-1 dN_e/dgma_e -> its name
+GUIDE_ANCHORED = {
+  ('FC', 0, 0): [(-P_FC, 100., 2.5, .8, -1), (-2., .3, 3.9, .5, -1), (-(P + 1.), .3, 5.9, .4, -1),
+                 (-P, 100., 5.45, .25, 1)],
+  ('FC', 0, 1): [(-2., .3, 3.8, .45, 1), (-(P + 1.), .3, 5.6, .3, 1)],
+  ('SC', 0, 0): [(-P_SC, 100., 4.45, .25, 1), (-P, 3., 6.6, .6, 1), (-(P + 1.), .3, 8.6, .3, -1)],
+  ('SC', 0, 1): [(-P, .3, 6.3, .5, 1), (-(P + 1.), .3, 8.4, .4, 1)],
+  ('FC', 1, 0): [(1./3., .3, .7, .55, -1), ((1. - P_FC)/2., 100., 7., 1.2, 1), (-.5, .3, 8., .9, -1),
+                 (-P/2., .3, 11.3, .45, -1)],
+  ('FC', 1, 1): [(1./3., .3, .9, .7, -1), (B_HL, 100., 2.8, .6, 1), (-.5, .3, 7., .9, 1),
+                 (-P/2., 100., 11.3, .35, 1)],
+  ('SC', 1, 0): [(1./3., .3, 5.5, 1.5, -1), (-(P - 1.)/2., 100., 12., .9, 1), (-P/2., 100., 17.4, .5, 1)],
+  ('SC', 1, 1): [(1./3., .3, 5.5, 1.5, -1), (B_HL, 100., 9.6, .45, 1), (-(P - 1.)/2., 100., 12.6, .6, 1),
+                 (-P/2., 100., 16.6, .6, 1)],
 }
+GUIDE_OFFS = (5., 7., 9., 12., 15., 19.)        # pt: guide-to-curve offsets tried, closest first
+GUIDE_CLEAR_PT = 2.5                            # pt: least distance from a guide to any other line
+LABEL_CLEAR_PT = 1.5                            # pt: least distance from a label to any line or symbol
+MARK_R_PT = 3.5                                 # pt: radius of a break symbol
 
 
-# guides drawn by hand by the author (2026-11-11, notes/meeting_1110_round5/*_handdrawn_guides.png), read off the
-# images: (exponent of the plotted quantity, midpoint (log x, log y), half length in log x, label (log x, log y)).
-# The slope is the exact one of the segment; the label is centred at its position. Crossing a line is accepted
-# only at the boundaries of the curves (1/3 rise and exponential decay of the spectra, sharp drop of f_e).
-A_FC = (1. - P_FC)/2.
-GUIDE_EXPLICIT = {
-  ('FC', 0, 0): [(1. - P_FC, (2.35, -2.12), .63, (2.6, -2.55)), (-1., (4.12, -2.20), .43, (3.72, -2.58)),
-                 (-P, (5.32, -4.03), .27, (4.6, -4.1)),
-                 (1. - P, (5.42, -.38), .17, (5.78, -.02))],
-  # no -p_FC guide here: after an impulsive injection of one dynamical time the relic tail is a factor 8 wide
-  # and forms no segment (text, Sect. 3.3; referee read 2026-12-14)
-  ('FC', 0, 1): [(-1., (4.55, -1.74), .37, (4.72, -1.38)),
-                 (-P, (5.71, -3.88), .22, (6.45, -3.72))],
-  ('FC', 1, 0): [(1./3., (.52, -1.12), 1., (.33, -.6)), (A_FC, (3.5, -2.15), 1.2, (3.7, -2.65)),
-                 (-.5, (7.99, -2.25), .8, (7.75, -2.35), dict(box=True, ha='right', va='top')), (-P/2., (11.0, -4.95), .5, (10.0, -5.0))],
-  ('FC', 1, 1): [(1./3., (1.0, -2.55), 1.33, (1.3, -3.05)), (B_HL, (3.6, .42), .8, (5.2, .35)),
-                 (-.5, (8.2, -1.85), 1., (8.9, -1.6)), (-P/2., (12.6, -4.75), .6, (13.6, -4.6))],
-  ('SC', 0, 0): [(1. - P_SC, (4.50, -.30), .28, (4.12, .18)), (1. - P, (6.35, -1.44), .58, (6.48, -1.01)),
-                 (-P, (8.49, -7.09), .31, (7.72, -7.12), dict(box=True))],
-  ('SC', 0, 1): [(1. - P, (6.14, -1.12), .56, (6.32, -.66)), (-P, (8.60, -5.98), .47, (8.55, -4.75))],
-  ('SC', 1, 0): [(1./3., (3.93, -1.5), 2.08, (3.59, -.75)), (-(P - 1.)/2., (12.38, -1.6), .94, (13.40, -1.0)),
-                 (-P/2., (15.0, -7.0), .4, (13.8, -7.2))],
-  ('SC', 1, 1): [(1./3., (4., -3.25), 1.6, (4.3, -3.95)), (B_HL, (9.3, .5), .7, (10.9, .45)),
-                 (-(P - 1.)/2., (12.9, -1.1), .8, (15.2, -1.0)), (-P/2., (17.1, -5.9), .8, (18., -5.4))],
-}
+def _curve_of(ax, t):
+  '''the plotted curve of the time t (solid, its colour, the thick width of the main curves)'''
+  for ln in ax.lines:
+    if np.allclose(matplotlib.colors.to_rgba(ln.get_color()), matplotlib.colors.to_rgba(COL[t])) and ln.get_linestyle() == '-' and ln.get_linewidth() == 1.5:
+      return ln
+  raise KeyError(t)
 
 
-def _explicit_guides(ax, specs, table, per_gamma=False):
-  '''per_gamma: the specs were read off the plot of f_e; the plotted quantity is now f_e/gma_e, so every
-  line is sheared by -log gma (exponent - 1, ordinate - abscissa), at the same position relative to the curves'''
-  for e, (xm, ym), h, (xl, yl), *opt in specs:
-    xx = np.linspace(xm - h, xm + h, 2)
-    sh = 1. if per_gamma else 0.
-    ax.plot(10.**xx, 10.**(ym - sh*xm + (e - sh)*(xx - xm)), **GUIDE_LS)
-    box = opt and opt[0].get('box')               # semi-transparent white box over a crossed line (author 2026-11-11)
-    o = opt[0] if opt else {}
-    ax.text(10.**xl, 10.**(yl - sh*xl), f'${_exp_label(e, table)}$', ha=o.get('ha', 'center'), va=o.get('va', 'center'),
-            fontsize=FS_ANN,
-            color='0.3', zorder=7,
-            bbox=dict(boxstyle='square,pad=0.15', fc='w', ec='none', alpha=.75) if box else None)
+def _pts_px(ax, pt):
+  return pt*ax.figure.dpi/72.
 
 
-def fig_regime(reg, outdir=OUTDIR, fname=None, show=False, guides='explicit'):
-  '''one figure per cooling regime: distribution (f_e, slope of dN_e/dgma_e) above the observed
+def _min_dist(P, Q):
+  '''least distance from the points P to the points Q (display units)'''
+  if len(P) == 0 or len(Q) == 0:
+    return np.inf
+  d = np.inf
+  for k in range(0, len(P), 200):
+    d = min(d, np.sqrt(((P[k:k + 200, None, :] - Q[None, :, :])**2).sum(-1)).min())
+  return d
+
+
+GUIDE_TOL2 = .1                                 # the curve follows the guide's slope within this, under the guide
+
+
+def _on_stretch(ax, f, e, xc, h):
+  '''centre (log x) and half length of the guide: on the stretch of the curve that follows the slope e, the one
+  nearest the requested centre xc, within the panel and above its floor; the guide covers at most 70% of it'''
+  (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+  lx = np.linspace(np.log10(x0) + .05, np.log10(x1) - .05, 600)
+  ly = np.log10(np.maximum([f(10.**v) for v in lx], 1e-300))
+  ok = (np.abs(np.gradient(ly, lx) - e) < GUIDE_TOL2) & (ly > np.log10(y0) + .3) & (ly < np.log10(y1))
+  runs, k = [], None
+  for i, v in enumerate(np.r_[ok, False]):
+    if v and k is None:
+      k = i
+    elif not v and k is not None:
+      if i - k >= 3:
+        runs.append((lx[k], lx[i - 1]))
+      k = None
+  if not runs:
+    print(f'[guides] slope {e:.3g}: no stretch, kept at {xc}')
+    return xc, h
+  lo, hi = min(runs, key=lambda r: 0. if r[0] <= xc <= r[1] else min(abs(xc - r[0]), abs(xc - r[1])))
+  h = min(h, .35*(hi - lo))
+  return float(np.clip(xc, lo + h, hi - h)), h
+
+
+def _anchored_guides(ax, specs, table):
+  '''each guide parallel to its segment, at the smallest offset from its curve that keeps it clear of the other
+  lines; its name beside it, at the first position that crosses no line, symbol, other name, or panel edge'''
+  fig = ax.figure
+  fig.canvas.draw()
+  rnd = fig.canvas.get_renderer()
+  inv = ax.transData.inverted()
+  lines = [ln for ln in ax.lines if ln.get_visible()]
+  curves = [_line_points(ax, ln) for ln in lines if not _is_marks(ln)]
+  marks = np.vstack([_line_points(ax, ln) for ln in lines if _is_marks(ln)] + [np.zeros((0, 2))])
+  frame = ax.get_window_extent(rnd)
+  placed = []                                   # display points of the guides already drawn, and name boxes
+  boxes = []
+  for e, t, xc, h, side in specs:
+    cur = _curve_of(ax, t)
+    f = _interp_log(*cur.get_data())
+    xc, h = _on_stretch(ax, f, e, xc, h)
+    xx = 10.**np.linspace(xc - h, xc + h, 60)
+    others = [P for ln, P in zip([l for l in lines if not _is_marks(l)], curves)]
+    best = None
+    for off in GUIDE_OFFS:
+      y0 = ax.transData.transform((10.**xc, f(10.**xc)))[1] + side*_pts_px(ax, off)
+      yc = inv.transform((ax.transData.transform((10.**xc, 1.))[0], y0))[1]
+      yy = yc*(xx/10.**xc)**e
+      G = ax.transData.transform(np.c_[xx, yy])
+      d = min([_min_dist(G, P) for P in others] + [_min_dist(G, marks) - _pts_px(ax, MARK_R_PT)])
+      inside = (G[:, 1].min() > frame.y0 + 2) and (G[:, 1].max() < frame.y1 - 2)
+      if best is None:
+        best = (xx, yy, G)
+      if d >= _pts_px(ax, GUIDE_CLEAR_PT) and inside:
+        best = (xx, yy, G)
+        break
+    else:
+      print(f'[guides] slope {e:.3g}: no offset clear of the other lines, kept at {GUIDE_OFFS[0]:g} pt')
+    xx, yy, G = best
+    gl, = ax.plot(xx, yy, **GUIDE_LS)
+    placed.append(G)
+    # name: beyond the guide, perpendicular to it (away from the curve first), at its middle, quarters, then
+    # beyond its ends; then on the curve's side
+    lab = f'${_exp_label(e, table)}$'
+    probe = ax.text(0., 0., lab, fontsize=FS_ANN, transform=None)
+    pb = probe.get_window_extent(rnd); probe.remove()
+    w, hh = pb.width, pb.height
+    d = (G[-1] - G[0])/np.hypot(*(G[-1] - G[0]))
+    n = np.array([-d[1], d[0]])
+    if n[1]*side < 0:
+      n = -n
+    rn = .5*(abs(w*n[0]) + abs(hh*n[1]))
+    rd = .5*(abs(w*d[0]) + abs(hh*d[1]))
+    cands = []
+    for sd in (1., -1.):
+      for dist in (2., 5., 9.):
+        for a in (.5, .35, .65, .2, .8):
+          k = int(round(a*(len(G) - 1)))
+          cands.append(G[k] + sd*n*(_pts_px(ax, dist) + rn))
+      if sd > 0:
+        cands += [G[-1] + d*(_pts_px(ax, 3.) + rd), G[0] - d*(_pts_px(ax, 3.) + rd)]
+    allP = [P for P in curves] + placed
+    chosen, fallback = None, None
+    for c0 in cands:
+      txt = ax.text(*inv.transform(c0), lab, ha='center', va='center', fontsize=FS_ANN, color='0.3', zorder=7,
+                    clip_on=False)
+      bb = txt.get_window_extent(rnd).expanded(1., 1.)
+      m = _pts_px(ax, LABEL_CLEAR_PT)
+      bx = (bb.x0 - m, bb.y0 - m, bb.x1 + m, bb.y1 + m)
+      def hits(P, r=0.):
+        return len(P) and np.any((P[:, 0] > bx[0] - r) & (P[:, 0] < bx[2] + r) & (P[:, 1] > bx[1] - r) & (P[:, 1] < bx[3] + r))
+      inside = bb.x0 > frame.x0 + 1 and bb.x1 < frame.x1 - 1 and bb.y0 > frame.y0 + 1 and bb.y1 < frame.y1 - 1
+      nhit = (sum(int(np.sum((P[:, 0] > bx[0]) & (P[:, 0] < bx[2]) & (P[:, 1] > bx[1]) & (P[:, 1] < bx[3])))
+                  for P in allP if len(P)) + 50*int(bool(hits(marks, _pts_px(ax, MARK_R_PT))))
+              + 50*sum(bb.overlaps(b) for b in boxes))
+      txt.remove()
+      if inside and nhit == 0:
+        chosen = c0
+        break
+      if inside and (fallback is None or nhit < fallback[1]):
+        fallback = (c0, nhit)
+    box = None
+    if chosen is None:                          # last resort: the place inside the panel crossing least, on a white box
+      chosen = fallback[0] if fallback else cands[0]
+      box = dict(boxstyle='square,pad=0.15', fc='w', ec='none', alpha=.75)
+      print(f'[guides] {lab}: no clear place, boxed ({fallback[1] if fallback else "outside"})')
+    chosen = ax.text(*inv.transform(chosen), lab, ha='center', va='center', fontsize=FS_ANN, color='0.3',
+                     zorder=7, clip_on=False, bbox=box)
+    boxes.append(chosen.get_window_extent(rnd))
+
+
+def _set_lims(axN, axS, lim):
+  (x0, x1), (y0, y1), step = lim
+  axN.set_xlim(x0, x1); axN.set_ylim(y0, y1)
+  k0, k1 = int(np.ceil(np.log10(x0))), int(np.floor(np.log10(x1)))
+  k0 = step*int(np.ceil(k0/step))
+  axS.set_xticks(10.**np.arange(k0, k1 + 1, step))
+  axS.set_xlim(x0, x1)
+
+
+def fig_regime(reg, outdir=OUTDIR, fname=None, show=False):
+  '''one figure per cooling regime: distribution (N_e^-1 dN_e/dgma_e, slope) above the observed
   spectrum (L_nu at fixed T, index), continuous | impulsive injection'''
-  fig, axs = plt.subplots(5, 2, figsize=(W_REG, H_REG),
-      gridspec_kw=dict(height_ratios=[2., 1., .62, 2., 1.3], hspace=.07, wspace=.05))
-  fig.subplots_adjust(left=.075, right=.905, top=.83, bottom=.08)
+  H = H_REG2
+  top, bottom = 1. - .765/H, .36/H              # the head (title, key, column titles) and foot keep their inches
+  fig, axs = plt.subplots(5, 2, figsize=(W_REG, H),
+      gridspec_kw=dict(height_ratios=HR_REG, hspace=.07, wspace=.16))
+  fig.subplots_adjust(left=.08, right=.905, top=top, bottom=bottom)
   for ax in axs[2]:
     ax.set_visible(False)
   for col in (0, 1):
     axs[1, col].sharex(axs[0, col]); axs[4, col].sharex(axs[3, col])
-    _draw_distribution(reg, col, axs[0, col], axs[1, col], YLIM_REG[reg][0])
-    _draw_spectrum(reg, col, axs[3, col], axs[4, col], YLIM_REG[reg][1])
-    axs[0, col]._guide_manual = GUIDE_MANUAL.get((reg, 0, col), [])
-    axs[3, col]._guide_manual = GUIDE_MANUAL.get((reg, 1, col), [])
+    _draw_distribution(reg, col, axs[0, col], axs[1, col], LIM_REG[(reg, 0, col)][1])
+    _draw_spectrum(reg, col, axs[3, col], axs[4, col], LIM_REG[(reg, 1, col)][1])
     axs[1, col].set_yticks((-4, -2, 0)); axs[4, col].set_yticks((-1, 0))
+    axs[1, col].set_ylim(*SL_LIM_G2)
     _axes(axs[0, col], axs[1, col], AX_G, col, SLOPE_LAB, 1)
     _axes(axs[3, col], axs[4, col], AX_U, col, 'index', 1)
+    _set_lims(axs[0, col], axs[1, col], LIM_REG[(reg, 0, col)])
+    _set_lims(axs[3, col], axs[4, col], LIM_REG[(reg, 1, col)])
+    if col == 1:                                # own ranges: the right panels carry their own tick labels
+      for ax in (axs[0, 1], axs[1, 1], axs[3, 1], axs[4, 1]):
+        ax.tick_params(labelleft=True)
     axs[0, col].tick_params(labelbottom=False); axs[3, col].tick_params(labelbottom=False)
     axs[1, col].set_xlabel(AX_G['xlab'], fontsize=FS_LAB, labelpad=1.)
     axs[4, col].set_xlabel(AX_U['xlab'], fontsize=FS_LAB - AX_U['xlab_small'], labelpad=1.)
   _guides(axs[1], G_SLOPES[reg], G_NUDGE[reg])
   _guides(axs[4], U_SLOPES[reg], U_NUDGE[reg])
-  if guides == 'explicit':
-    for (row, col), ax in (((0, 0), axs[0, 0]), ((0, 1), axs[0, 1]), ((1, 0), axs[3, 0]), ((1, 1), axs[3, 1])):
-      _explicit_guides(ax, GUIDE_EXPLICIT[(reg, row, col)], F_EXP if row == 0 else U_EXP, per_gamma=row == 0)
-  elif guides:
-    for ax in (axs[0, 0], axs[0, 1], axs[3, 0], axs[3, 1]):
-      _place_guides(ax)
+  for row, (r, c) in ((0, (0, 0)), (0, (0, 1)), (1, (3, 0)), (1, (3, 1))):
+    _anchored_guides(axs[r, c], GUIDE_ANCHORED[(reg, row, c)], N_EXP if row == 0 else U_EXP)
   axs[0, 0].set_title('continuous injection', fontsize=FS_LAB, pad=3)
   axs[0, 1].set_title(FINITE_TITLE, fontsize=FS_LAB, pad=3)
   p, q = axs[0, 0].get_position(), axs[0, 1].get_position()
-  fig.text(.5*(p.x0 + q.x1), p.y1 + .118, {'FC': 'fast cooling, ', 'SC': 'slow cooling, '}[reg] + REGIME[reg],
+  s = 4.5/H                                     # head offsets were set in figure fractions of 4.5 in
+  fig.text(.5*(p.x0 + q.x1), p.y1 + .118*s, {'FC': 'fast cooling, ', 'SC': 'slow cooling, '}[reg] + REGIME[reg],
            ha='center', va='bottom', fontsize=FS_LAB, color=INK)
-  _key(fig, (.5*(p.x0 + q.x1), p.y1 + .035), ALL_T, KEY_SPLIT + KEY_LOS, .04,
+  _key(fig, (.5*(p.x0 + q.x1), p.y1 + .035*s), ALL_T, KEY_SPLIT + KEY_LOS, .04*s,
        G_LAB if reg == 'FC' else dict(G_LAB, cFC=G_LAB['cSC']))  # one key symbol for the cooling break
   return _save(fig, outdir, fname or FIG_REGIME[reg], show)
 
