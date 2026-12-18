@@ -563,18 +563,55 @@ def _row(draw, A, sl, key, outdir, fname, show):
 
 
 # one marker per break, the same for a quantity in every panel and in both figures
-MARK = {'c,ad': 'o', 'm,ad': 's', 'cFC': 'D', 'cSC': 'D', 'm,i': '^', 'c,l': 'v',
+# the cooling breaks of the young electrons share one symbol: gamma_c, gamma_c/(p-1), gamma_c,f (author 2026-12-18)
+MARK = {'c,ad': 'o', 'm,ad': 's', 'cFC': 'D', 'cSC': 'D', 'm,i': '^', 'c,l': 'D',
         'm,l': 'p'}
 MARK_KW = dict(ms=5., mfc='w', mec=INK, mew=1., ls='none')
-KEY_BREAKS = ('c,ad', 'm,ad', 'c,l', 'm,l', 'cFC')
+KEY_BREAKS = ('c,ad', 'm,ad', 'm,l', 'cFC')
 
 
 def _mark_breaks(ax, at, value, br, quantities, color='w'):
-  '''a marker on the exact curve at each break, filled with the colour of that curve (referee read
-  2026-12-14: white markers on four curves did not say which curve they mark); the key keeps them white'''
+  '''queue a marker on the exact curve at each break of the broken power law, filled with the colour of that
+  curve (referee read 2026-12-14: white markers on four curves did not say which curve they mark); the key keeps
+  them white. Drawn by _draw_marks once the panel's ranges are set.'''
   for k, q in quantities.items():
     xb = at(br[k])
-    ax.plot([xb], [value(xb)], marker=MARK[q], zorder=6, **dict(MARK_KW, mfc=color))
+    ax.__dict__.setdefault('_marks', []).append((xb, value(xb), MARK[q], color))
+
+
+MARK_SEP = 8.          # pt: two markers closer than this are split above and below their curve
+MARK_SPLIT = 5.5       # pt: half the vertical split
+HALO = 2.4             # pt: white rim around each marker, to separate it from the lines and the other markers
+
+
+def _draw_marks(ax):
+  '''the queued markers; a group of overlapping markers is spread vertically, alternately above and below the
+  curve, each joined to its break on the curve by a short line, so that none hides another'''
+  marks = [m for m in getattr(ax, '_marks', []) if ax.get_xlim()[0] <= m[0] <= ax.get_xlim()[1]]
+  if not marks:
+    return
+  fig = ax.figure
+  px = fig.dpi/72.
+  P = ax.transData.transform([(x, y) for x, y, *_ in marks])
+  order = np.argsort(P[:, 0])
+  groups, cur = [], [order[0]]
+  for i in order[1:]:
+    if np.hypot(*(P[i] - P[cur[-1]])) < MARK_SEP*px:
+      cur.append(i)
+    else:
+      groups.append(cur); cur = [i]
+  groups.append(cur)
+  inv = ax.transData.inverted()
+  for g in groups:
+    n = len(g)
+    for j, i in enumerate(g):
+      dy = 0. if n == 1 else (1. if j % 2 == 0 else -1.)*MARK_SPLIT*px*(1 + j//2)
+      x, y, mk, col = marks[i]
+      xm, ym = inv.transform((P[i][0], P[i][1] + dy))
+      if dy:
+        ax.plot([x, xm], [y, ym], color=INK, lw=.8, zorder=5.8, solid_capstyle='butt')
+      ax.plot([xm], [ym], marker=mk, zorder=5.9, ls='none', ms=MARK_KW['ms'] + HALO, mfc='w', mec='w', mew=0.)
+      ax.plot([xm], [ym], marker=mk, zorder=6, **dict(MARK_KW, mfc=col))
 
 
 def _interp_log(xs, ys):
@@ -720,13 +757,9 @@ def _draw_spectrum(reg, col, axN, axS, ylim=None):
       cb = col if after else 0
       at, q = {k: v**2 for k, v in _named_g(br, reg, cb, g, f).items()}, dict(G_BREAKS[(reg, cb)])
       if after:
-        # the breaks of the line of sight that show, then those of the end of the injection, seen from
-        # higher latitudes: stronger field (x/x_f)^lam_B, Doppler factor lower by Ttilde = x/x_f (coasting)
+        # only the breaks of the line-of-sight broken power law that show (author 2026-12-18: no breaks of the
+        # injection phase seen from higher latitudes, which are not breaks of the broken power law)
         q = {k: v for k, v in q.items() if k in (('low', 'hi') if reg == 'FC' else ('low', 'adf'))}
-        _, bf = bpl_pieces(1. + DINJ, reg, False)
-        fac = (x/(1. + DINJ))**(LAWS.lam_B - 1.)
-        for k, v in ((('fr', 'cFC'), ('mi', 'm,l')) if reg == 'FC' else (('mi', 'm,l'), ('b', 'cSC'))):
-          at['end_' + k], q['end_' + k] = bf[k]**2*fac, v
       _mark_breaks(axN, lambda v: np.clip(v, *XLIM_U), _interp_log(U, L), at, q, COL[t])
   axN.set_ylim(*ylim)
   axS.set_ylim(*SL_LIM_U)
@@ -946,6 +979,8 @@ def fig_regime(reg, outdir=OUTDIR, fname=None, show=False):
     axs[4, col].set_xlabel(AX_U['xlab'], fontsize=FS_LAB - AX_U['xlab_small'], labelpad=1.)
   _guides(axs[1], G_SLOPES[reg], G_NUDGE[reg])
   _guides(axs[4], U_SLOPES[reg], U_NUDGE[reg])
+  for ax in (axs[0, 0], axs[0, 1], axs[3, 0], axs[3, 1]):
+    _draw_marks(ax)
   for row, (r, c) in ((0, (0, 0)), (0, (0, 1)), (1, (3, 0)), (1, (3, 1))):
     _anchored_guides(axs[r, c], GUIDE_ANCHORED[(reg, row, c)], N_EXP if row == 0 else U_EXP)
   axs[0, 0].set_title('continuous injection', fontsize=FS_LAB, pad=3)
@@ -955,7 +990,7 @@ def fig_regime(reg, outdir=OUTDIR, fname=None, show=False):
   fig.text(.5*(p.x0 + q.x1), p.y1 + .118*s, {'FC': 'fast cooling, ', 'SC': 'slow cooling, '}[reg] + REGIME[reg],
            ha='center', va='bottom', fontsize=FS_LAB, color=INK)
   _key(fig, (.5*(p.x0 + q.x1), p.y1 + .035*s), ALL_T, KEY_SPLIT + KEY_LOS, .04*s,
-       G_LAB if reg == 'FC' else dict(G_LAB, cFC=G_LAB['cSC']))  # one key symbol for the cooling break
+       dict(G_LAB, cFC=(G_LAB['cFC'] if reg == 'FC' else G_LAB['cSC']) + ', ' + G_LAB['c,l']))  # one symbol
   return _save(fig, outdir, fname or FIG_REGIME[reg], show)
 
 
