@@ -976,6 +976,67 @@ def fig_regime(reg, outdir=OUTDIR, fname=None, show=False):
   return _save(fig, outdir, fname or FIG_REGIME[reg], show)
 
 
+# --- Figs. 3-4 joined horizontally (trial, author 2026-12-18) -------------------------
+W_JOINT, H_JOINT = 6.69, 5.2
+HR_JOINT = [2.6, .95, .7, 2.6, 1.1]
+WR_JOINT = [1., 1., .62, 1., 1.]                # the gap holds the names of the fast cooling slopes and the slow
+                                                # cooling tick labels
+TICK_J = {('FC', 0, 0): 2, ('FC', 0, 1): 2, ('SC', 0, 0): 2, ('SC', 0, 1): 2,
+          ('FC', 1, 0): 4, ('FC', 1, 1): 4, ('SC', 1, 0): 6, ('SC', 1, 1): 6}
+FINITE_SHORT = r"impulsive, $\Delta t'_{\rm inj}=t'_0$"
+
+
+def fig_joint(outdir=OUTDIR, fname='cooling_shell_joint.png', show=False):
+  '''Figs. shell_FC and shell_SC side by side: fast cooling (left block) | slow cooling (right block), each
+  continuous | impulsive; y ranges shared within a block, x ranges per panel'''
+  H = H_JOINT
+  fig = plt.figure(figsize=(W_JOINT, H))
+  gs = fig.add_gridspec(5, 5, height_ratios=HR_JOINT, width_ratios=WR_JOINT, hspace=.07, wspace=.06,
+                        left=.08, right=.905, top=1. - .78/H, bottom=.36/H)
+  axs = {}
+  for b, reg in enumerate(('FC', 'SC')):
+    for col in (0, 1):
+      i = 3*b + col
+      aN = fig.add_subplot(gs[0, i]); aS = fig.add_subplot(gs[1, i], sharex=aN)
+      bN = fig.add_subplot(gs[3, i]); bS = fig.add_subplot(gs[4, i], sharex=bN)
+      axs[(reg, col)] = (aN, aS, bN, bS)
+      ylg = tuple(f(LIM_REG[(reg, 0, c)][1][k] for c in (0, 1)) for k, f in ((0, min), (1, max)))
+      ylu = tuple(f(LIM_REG[(reg, 1, c)][1][k] for c in (0, 1)) for k, f in ((0, min), (1, max)))
+      _draw_distribution(reg, col, aN, aS, ylg)
+      _draw_spectrum(reg, col, bN, bS, ylu)
+      aS.set_yticks((-4, -2, 0)); bS.set_yticks((-1, 0)); aS.set_ylim(*SL_LIM_G2)
+      for ax in (aN, aS, bN, bS):
+        ax.tick_params(which='both', labelsize=FS_ANN)
+      for row, (N, S_, yl) in ((0, (aN, aS, ylg)), (1, (bN, bS, ylu))):
+        (x0, x1), _, _ = LIM_REG[(reg, row, col)]
+        _set_lims(N, S_, ((x0, x1), yl, TICK_J[(reg, row, col)]))
+        N.tick_params(labelbottom=False)
+        if col == 1:
+          N.tick_params(labelleft=False); S_.tick_params(labelleft=False)
+      if i == 0:
+        aN.set_ylabel(F_LAB, fontsize=FS_LAB); aS.set_ylabel(SLOPE_LAB, fontsize=FS_ANN, labelpad=2.)
+        bN.set_ylabel(L_LAB, fontsize=FS_LAB); bS.set_ylabel('index', fontsize=FS_ANN, labelpad=2.)
+      aS.set_xlabel(AX_G['xlab'], fontsize=FS_LAB, labelpad=1.)
+      bS.set_xlabel(AX_U['xlab'], fontsize=FS_ANN + .5, labelpad=1.)
+      aN.set_title(('continuous', FINITE_SHORT)[col], fontsize=FS_ANN + .5, pad=3)
+    _guides([axs[(reg, 0)][1], axs[(reg, 1)][1]], G_SLOPES[reg], G_NUDGE[reg])
+    _guides([axs[(reg, 0)][3], axs[(reg, 1)][3]], U_SLOPES[reg], U_NUDGE[reg])
+  for (reg, col), (aN, aS, bN, bS) in axs.items():
+    for ax in (aN, bN):
+      _draw_marks(ax)
+  for (reg, col), (aN, aS, bN, bS) in axs.items():
+    _anchored_guides(aN, GUIDE_ANCHORED[(reg, 0, col)], N_EXP)
+    _anchored_guides(bN, GUIDE_ANCHORED[(reg, 1, col)], U_EXP)
+  for reg in ('FC', 'SC'):
+    p, q = axs[(reg, 0)][0].get_position(), axs[(reg, 1)][0].get_position()
+    fig.text(.5*(p.x0 + q.x1), p.y1 + .26/H, {'FC': 'fast cooling, ', 'SC': 'slow cooling, '}[reg] + REGIME[reg],
+             ha='center', va='bottom', fontsize=FS_LAB, color=INK)
+  p, q = axs[('FC', 0)][0].get_position(), axs[('SC', 1)][0].get_position()
+  _key(fig, (.5*(p.x0 + q.x1), p.y1 + .50/H), ALL_T, KEY_SPLIT + KEY_LOS, .17/H,
+       dict(G_LAB, cFC=G_LAB['cFC'] + ', ' + G_LAB['cSC'] + ', ' + G_LAB['c,l']))
+  return _save(fig, outdir, fname, show)
+
+
 # --- the comparisons to the broken power law, Figs. E.1 and F.1 -----------------------
 BPL_TIMES = {('FC', 0): (3., 15.), ('SC', 0): (3., 15., 100.),
              ('FC', 1): (3., 15., 100.), ('SC', 1): (3., 15., 100.)}
