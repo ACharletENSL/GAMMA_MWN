@@ -25,7 +25,58 @@ flux, absolute values from the fiducials at T_dec evolved with tab:indices. Usag
 """
 import os
 import numpy as np
-from rs_analytic_spectra import rows, G, AFTER, inj_indices, KEJ, P, TITLES, T_OBS
+import rs_analytic_spectra as _ras
+from rs_analytic_spectra import G, AFTER, inj_indices, KEJ, P, TITLES, T_OBS
+
+# Field models (author 2026-12-18): 'tor' = toroidal field frozen in the ejecta (B'_i ~ (Gamma_34 n'_i)^(1/2), then
+# B' ~ n'R; older elements keep stronger fields); 'ceps' = constant eps_B, B'^2 = 8 pi eps_B e' with the shared pressure e':
+# homogeneous shell, kappa_B = lambda_B = hat_gamma lambda_n/2 (5/3 thin and stratified, 4/3 thick; after the crossing 5/3
+# thin, 4/3 BM). eps_B = the toroidal value of the latest element at T_dec (crossing for thin shells), so that both usual
+# models agree at T_dec. The usual model of the literature has a constant eps_B. Switch with use_field().
+FIELD = 'tor'
+_rows_tor = _ras.rows
+_AFTER_TOR = dict(AFTER)
+HGAMMA = {'thin': 5/3, 'thick': 4/3, 'strat': 5/3}
+
+
+def rows(k):
+  r = _rows_tor(k)
+  if FIELD == 'ceps':
+    for kd, gh in HGAMMA.items():
+      r[kd]['lB'] = r[kd]['kB'] = gh*r[kd]['ln']/2
+  return r
+
+
+_ras.rows = rows                                  # inj_indices of rs_analytic_spectra follows the field model
+
+
+def _after_ceps(kd, k):
+  lnb, gb = after_ln_g(kd, k)
+  lB = after_lB(kd, k)
+  return ((-gb - (1 + gb)*(2*lnb/3 + lB))/(1 + 2*gb), (-gb - (1 + gb)*lB)/(1 + 2*gb))
+
+
+def use_field(model):
+  """switch the field model ('tor' or 'ceps') of every function of this module"""
+  global FIELD
+  assert model in ('tor', 'ceps')
+  FIELD = model
+  for f in (epsilon, _K_table, _D):
+    f.cache_clear()
+  AFTER.update(_AFTER_TOR)
+  if model == 'ceps':
+    for key in _AFTER_TOR:
+      AFTER[key] = _after_ceps(*key)
+
+
+def _homogeneous_nofreeze(ix, Q):
+  """constant eps_B with s < 0 (eta = 0): no old element is in fast cooling (its minimum gamma_m u^zeta stays above its
+  maximum |s| gamma_c (1 - u^|s|)^(-1)), checked on a grid"""
+  if FIELD != 'ceps' or ix['s'] >= 0 or abs(ix['D']) > 1e-12:
+    return False
+  u = np.geomspace(1e-8, 1, 4000)
+  assert (u**ix['zeta']*(1 - u**abs(ix['s']))).max() < abs(ix['s'])*Q, (ix, Q)
+  return True
 
 ME, MP, SIGT, C = 9.1094e-28, 1.6726e-24, 6.6524e-25, 2.9979e10
 FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=1e-4, n=1., Astar=0.01, xi=10., xi_e=0.01)   # xi_e: accelerated fraction
@@ -82,7 +133,7 @@ def indices(kd, k):
   zeta = r['ln']/3 - r['km']
   D = r['kB'] - r['lB']
   s = r['ln']/3 + 2*r['lB'] - 1
-  eta = r['ln']/3 + 2*r['kB'] - 1 if s > 0 else 2*D
+  eta = r['ln']/3 + 2*r['kB'] - 1 if s > 0 else (2*D if FIELD == 'tor' else max(2*D, 1e-9))
   kN = r['kN']
   xm = 2*zeta - D                               # frequency index of the old minima in t'_i
   xc = 2*eta - D                                # frequency index of the old maxima in t'_i
@@ -157,6 +208,8 @@ def lines_shell(kd, k, T, during=None):
     s_ = abs(ix['s'])
     uy = t_over_tf(kd, k, T)*s_/(1 + s_)
     utr = min(utr, uy)
+    if _homogeneous_nofreeze(ix, Q):
+      utr = 0.
     ua = max(u0, utr, u_sc)
     Ntot = _int(1 + ix['kN'], u0)
     F = _int(ix['ehi'], ua)/Ntot
@@ -339,6 +392,8 @@ def segment_K(kd, k, T, which, segs, during, a_of, T_lag):
     s_ = abs(ix['s'])
     uy = t_over_tf(kd, k, T_state)*s_/(1 + s_)
     utr = min(Q**(-1/(ix['eta'] - ix['zeta'])), uy) if Q >= 1 else uy
+    if _homogeneous_nofreeze(ix, Q):
+      utr = 0.
     lo_inj, e_inj, e_low = max(u0, utr, u_sc), ix['ehi'], ix['elo']
   lo_inj = min(lo_inj, 1.)
   u = np.exp(np.linspace(np.log(lo_inj), 0., 300))
@@ -614,6 +669,8 @@ def observed_full(kd, k, T, nu, which='shell', n=2400, span=18., gsh=True):
 
 def after_lB(kd, k):
   """comoving field index after the crossing (tab:indices)"""
+  if FIELD == 'ceps':
+    return (5/3 if kd == 'thin' else 4/3)*after_ln_g(kd, k)[0]/2
   if kd == 'thin':
     g = 2. if k == 0 else 1.
     return (3*g + 5)/(4*(1 + g))
@@ -746,6 +803,17 @@ def tails_shown(kd, k):
   return out
 
 
+def _frac_label(v, dmax=40):
+  """index as a small fraction, or two decimals"""
+  from fractions import Fraction
+  f = Fraction(v).limit_denominator(dmax)
+  if abs(float(f) - v) < 1e-6:
+    if f.denominator == 1:
+      return f'${f.numerator}$'
+    return f'${"-" if f < 0 else ""}{abs(f.numerator)}/{f.denominator}$'
+  return f'${v:.2f}$'.replace('-', '-')
+
+
 def figure(out=OUT):
   import matplotlib
   matplotlib.use('Agg')
@@ -764,35 +832,44 @@ def figure(out=OUT):
     for col, kd in enumerate(('thin', 'thick', 'strat')):
       ax, axi = axes[2*row, col], axes[2*row + 1, col]
       hi = 0.
-      curves = []
-      for c, T in zip(cols, T_OBS):              # observed spectra, summed over the latitudes (2026-12-11)
-        F, Fu = observed_full(kd, k, T, nu), observed_full(kd, k, T, nu, 'usual')
-        for y, ls, lw in ((F, '-', 1.4), (Fu, '--', 0.9)):
-          ok = y > 0
-          ax.loglog(nu[ok], y[ok], color=c, lw=lw, ls=ls)
-        ok = F > 0
-        idx = np.gradient(np.log(F[ok]), np.log(nu[ok]))
-        axi.semilogx(nu[ok], idx, color=c, lw=1.)
-        sel = F[ok] > 1e-5*F.max()                # where the curve is drawn
-        curves.append((nu[ok][sel], idx[sel]))
-        hi = max(hi, F.max(), Fu.max())
+      levs = []
+      # author 2026-12-18: usual model with a constant eps_B (dotted), shell with a constant eps_B (dashed), shell with
+      # the frozen toroidal field (solid); no self-absorption frequency
+      for model, ls, lw, lwi in (('ceps', '--', 1.1, 0.9), ('tor', '-', 1.4, 1.)):
+        use_field(model)
+        curves = []
+        for c, T in zip(cols, T_OBS):            # observed spectra, summed over the latitudes (2026-12-11)
+          F = observed_full(kd, k, T, nu)
+          draw = [(F, ls, lw)]
+          if model == 'ceps':
+            Fu = observed_full(kd, k, T, nu, 'usual')
+            draw.append((Fu, ':', 1.))
+            hi = max(hi, Fu.max())
+          for y, ls_, lw_ in draw:
+            ok = y > 0
+            ax.loglog(nu[ok], y[ok], color=c, lw=lw_, ls=ls_)
+          ok = F > 0
+          idx = np.gradient(np.log(F[ok]), np.log(nu[ok]))
+          axi.semilogx(nu[ok], idx, color=c, lw=lwi, ls=ls)
+          sel = F[ok] > 1e-5*F.max()              # where the curve is drawn
+          curves.append((nu[ok][sel], idx[sel]))
+          hi = max(hi, F.max())
+        vals = guide_values(kd, k)
+        shown = present(nu, curves, vals)
+        if 'HL' in shown:                         # b_HL is a segment of the times after the crossing only (2026-12-18:
+          after = [cv for cv, T in zip(curves, T_OBS) if T > T_cross(kd, k)]   # the cooled segment, slightly
+          if 'HL' not in present(nu, after, {'HL': vals['HL']}):             # steepened by the delays, matched it)
+            shown.remove('HL')
+        used.update(shown)
+        for n in shown:                           # constant eps_B tails named by their value (symbols: toroidal)
+          lab = GUIDES[n][0] if (model == 'tor' or n in ('13', 'half', 'inj', 'cool')) else _frac_label(vals[n])
+          if not any(abs(vals[n] - v) < 0.02 for v, _ in levs):
+            levs.append((vals[n], lab))
+          print(f'  {kd} k={k:.0f} {model}: guide {n}={vals[n]:.3f}')
       ax.set_ylim(hi*1e-6, hi*3)
-      for c, T in zip(cols, T_OBS):               # self-absorption frequency of the shell (arrow: thick throughout)
-        xa, thick_all = nu_a(kd, k, T)
-        ax.axvline(xa, color=c, lw=0.8, ls=':', zorder=1)
-        if thick_all:
-          ax.annotate('', xy=(xa*30, hi*1.2), xytext=(xa, hi*1.2),
-                      arrowprops=dict(arrowstyle='->', color=c, lw=0.8))
-      vals = guide_values(kd, k)
-      shown = present(nu, curves, vals)
-      if 'HL' in shown:                           # b_HL is a segment of the times after the crossing only (2026-12-18:
-        after = [cv for cv, T in zip(curves, T_OBS) if T > T_cross(kd, k)]   # the cooled segment, slightly
-        if 'HL' not in present(nu, after, {'HL': vals['HL']}):             # steepened by the delays, matched it)
-          shown.remove('HL')
-      used.update(shown)
       # only the segment indices that the shell spectra follow: grey dashed, named beside the panel as in
       # Figs. 4-5 (A&A pass 2026-12-14: no colour key, no red-green pair), names spread LAB_GAP pt apart
-      levs = sorted(((vals[n], GUIDES[n][0]) for n in shown), reverse=True)
+      levs = sorted(levs, reverse=True)
       axi.set_ylim(-1.5, 0.6)
       for v, _ in levs:
         axi.axhline(v, color=MUTED, lw=0.8, ls='--', zorder=1.5)
@@ -810,7 +887,6 @@ def figure(out=OUT):
         axi.annotate(t, (1., v), xycoords=('axes fraction', 'data'), textcoords='offset points',
                      xytext=(3., z0 - y0), ha='left', va='center', fontsize=FS_ANN, color=INK,
                      annotation_clip=False)
-      print(f'  {kd} k={k:.0f}: guides', ', '.join(f'{n}={vals[n]:.3f}' for n in shown))
       if col == 2:
         ax.text(1.04, 0.5, f'$k={k:.0f}$', transform=ax.transAxes, ha='left', va='center', fontsize=FS_LAB, rotation=90)
       axi.set_ylim(-1.5, 0.6)
@@ -823,9 +899,10 @@ def figure(out=OUT):
         axi.set_ylabel('index', fontsize=FS_LAB)
       else:
         axi.set_yticklabels([])
-  key = [Line2D([], [], color='k', lw=1.4), Line2D([], [], color='k', lw=0.9, ls='--')] + \
-        [Line2D([], [], color=c, lw=1.4) for c in cols] + [Line2D([], [], color='k', lw=0.8, ls=':')]
-  labs = ['shell', 'usual model'] + [rf'$T/T_{{\rm dec}}={a:g}$' for a in T_OBS] + [r'$\nu_{\rm a}$']
+  key = [Line2D([], [], color='k', lw=1.4), Line2D([], [], color='k', lw=1.1, ls='--'),
+         Line2D([], [], color='k', lw=1., ls=':')] + [Line2D([], [], color=c, lw=1.4) for c in cols]
+  labs = ['toroidal field', r'constant $\epsilon_B$', 'usual model'] + \
+         [rf'$T/T_{{\rm dec}}={a:g}$' for a in T_OBS]
   fig.legend(key, labs, loc='lower center', ncol=6, fontsize=FS_LAB - 1, frameon=False, handlelength=1.8,
              columnspacing=1.2, bbox_to_anchor=(0.5, 0.905))
   for ax in axes[-1]:
