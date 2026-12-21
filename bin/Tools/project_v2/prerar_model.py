@@ -1935,13 +1935,29 @@ def plot_article(table_key=TABLE_KEY, z=4, ncells=NCELLS, outdir=OUTDIR,
           continue
         for ax in axes:
           ax.axvline(ph[nm]['L'] + off, color=col, ls=PHASE_LS[nm], lw=0.9, alpha=0.5, zorder=1)
-    # Names over the 25% row, the one that separates all four phases widely enough to hold them.
-    ed = _edges(bounds[0][2], x0, x1, bounds[0][3])
+    # Each name over the row where its phase segment is widest inside the strip (on the 500-cell
+    # run that is the 25% row for all four; on hires, cut at R_max, the 25% row reaches the
+    # late phases only in its last hundredths of a decade). Earlier phases are placed first,
+    # and a name that would overlap one already placed is dropped rather than drawn over it.
+    rend = fig.canvas.get_renderer()
+    placed = []
     for q, lab in enumerate(PHASE_NAME):
-      if ed[q] >= x1:                 # phase starts past the cut (R_max)
+      segs = []
+      for (_, _, ph, off) in bounds:
+        e = _edges(ph, x0, x1, off)
+        a, b = max(e[q], xa), min(e[q + 1], x1)
+        if b > a:
+          segs.append((b - a, a, b))
+      if not segs:                    # phase starts past the cut (R_max) in every row
         continue
-      strip.text(0.5*(ed[q] + min(ed[q + 1], x1)), 0.88, lab, fontsize=7.5, ha='center',
-                 va='center', color='0.2')
+      _, a, b = max(segs)
+      t = strip.text(0.5*(a + b), 0.88, lab, fontsize=7.5, ha='center', va='center', color='0.2')
+      bb = t.get_window_extent(renderer=rend).expanded(1.08, 1.)
+      sb = strip.get_window_extent(renderer=rend)
+      if any(bb.overlaps(o) for o in placed) or bb.x0 < sb.x0 or bb.x1 > sb.x1:
+        t.remove()
+        continue
+      placed.append(bb)
 
   if samp is not None:
     _sampling_panel(samp, test_key, z, starts)

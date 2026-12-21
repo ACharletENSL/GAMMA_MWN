@@ -635,7 +635,7 @@ EFFECT_PANELS = ((-3., 'FC'), (0., 'MFC'), (3., 'SC'))   # log10 C_RS and regime
 
 
 def plot_shell_effects(pairs, kind='fluence', panels=EFFECT_PANELS, outdir=OUTDIR,
-    xlim=(1e-6, 1e8), ylim=(1e-3, 3.), win=(100., 10.), fname=None):
+    xlim=(1e-6, 1e8), ylim=(1e-3, 3.), win=(100., 10.), fname=None, alphas=None):
   '''
   Paper II Fig. RS+FS: what the FS does to the spectrum in each cooling regime, one column
   per regime. Top: the three spectra, normalised to the total's peak. Bottom: the local
@@ -675,6 +675,14 @@ def plot_shell_effects(pairs, kind='fluence', panels=EFFECT_PANELS, outdir=OUTDI
     lr = float(p['log10ratio'])
     ax_s.text(.03, .97, f'$\\log_{{10}}\\mathcal{{C}}_{{\\rm RS}} = {lr:+.0f}$'.replace('+0$', '0$') + f' ({tag_reg})',
               transform=ax_s.transAxes, ha='left', va='top', fontsize=10)
+    # alphas: {log10 C_RS: (alpha_RS, alpha_RS+FS)}, the Band photon indices of the two
+    # time-integrated spectra (paper2_dense.index_table), top right in each curve's colour
+    if alphas is not None and round(lr, 6) in alphas:
+      for i, (tag, lab) in enumerate((('RS', 'RS'), ('tot', 'RS+FS'))):
+        ax_s.text(.97, .97 - .085*i,
+                  f'$\\alpha_{{\\rm {lab}}} = {alphas[round(lr, 6)][i]:.2f}$',
+                  transform=ax_s.transAxes, ha='right', va='top', fontsize=10,
+                  color=STY[tag]['color'])
     ax_a.set_xlabel(NU_M_RS_LABEL)
   axs[0, 0].set_xlim(*xlim)
   axs[0, 0].set_ylim(*ylim)

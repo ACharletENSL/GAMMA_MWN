@@ -195,7 +195,11 @@ def index_table(pairs):
 
 
 def plot_fig5(pairs=None, eps=None, tab=None, outdir=None, key=KEY, show=SHOW,
-    fname='fluence_spectra_slope_shells.png', p=2.5):
+    fname='fluence_spectra_slope_shells.png', p=2.5, rs_only=False):
+  '''rs_only: the RS shell alone (2026-12-08 restructure: Sect. 3.3 is RS-only, the two-shell
+  eps_rad and alpha are given in the text of Sect. 3.4), every curve solid.'''
+  if rs_only and fname == 'fluence_spectra_slope_shells.png':
+    fname = 'fluence_spectra_slope_RS.png'
   if pairs is None:
     pairs, eps = shell_pairs(key)
   if tab is None:
@@ -208,13 +212,16 @@ def plot_fig5(pairs=None, eps=None, tab=None, outdir=None, key=KEY, show=SHOW,
 
   # (a) eps_rad against log C
   # the shells' colours and line styles of Fig. RS+FS (sweep_shells.STY)
-  EPS_STY = ((0, 'RS'), (1, 'FS'), (2, 'tot'))
+  EPS_STY = ((0, 'RS'),) if rs_only else ((0, 'RS'), (1, 'FS'), (2, 'tot'))
   for k, tag in EPS_STY:
-    ax_e.semilogy(lr, eps[:, k], **{q: v for q, v in ssh.STY[tag].items() if q != 'label'})
+    st = {q: v for q, v in ssh.STY[tag].items() if q != 'label'}
+    if rs_only:
+      st['ls'] = '-'
+    ax_e.semilogy(lr, eps[:, k], **st)
   ax_e.axhline(1., color='grey', ls=':', lw=.8)
   ax_e.set_xlabel(ss._CLABEL)
   ax_e.set_ylabel('$\\varepsilon_{\\rm rad}$')
-  ax_e.set_xlim(CRANGE[0], CRANGE[1] + 1.3)   # room for the curve names at the right end
+  ax_e.set_xlim(CRANGE[0], CRANGE[1] + (0.2 if rs_only else 1.3))   # room for the names
   ax_e.set_xticks(np.arange(CRANGE[0] + 1., CRANGE[1] + 0.1, 2.))
   ax_e.grid(alpha=.25)
 
@@ -228,11 +235,15 @@ def plot_fig5(pairs=None, eps=None, tab=None, outdir=None, key=KEY, show=SHOW,
     x = swp.nu_over_num(ra)
     keep = x >= swp.phys_x_floor(ra)
     sa, sb = get(ra)[keep], get(rb)[keep]
-    norm = sb.max()/swp.compute_efficiency(rb)
+    norm = (sa.max()/swp.compute_efficiency(ra) if rs_only
+            else sb.max()/swp.compute_efficiency(rb))
     curves.append((x[keep], sa/norm, sb/norm, float(ra['log10ratio'])))
-    ypk.append((sb/norm).max())
+    if rs_only:
+      curves[-1] = (x[keep], sa/norm, sa/norm, float(ra['log10ratio']))
+    ypk.append(curves[-1][2].max())
   for x, ya, yb, l in curves[::-1]:
-    ax_s.loglog(x, ya, color=_color(l), lw=1.2, ls='--')
+    if not rs_only:
+      ax_s.loglog(x, ya, color=_color(l), lw=1.2, ls='--')
     ax_s.loglog(x, yb, color=_color(l), lw=1.3)
   ylo = min(ypk)/10.**3.5
   ax_s.set_ylim(ylo, max(ypk)*3.)
@@ -244,7 +255,7 @@ def plot_fig5(pairs=None, eps=None, tab=None, outdir=None, key=KEY, show=SHOW,
 
   # (c) photon indices against eps_rad, every point
   cw, cb = 'tab:purple', 'tab:orange'
-  for side, ls, k in (('cut', '--', 0), ('full', '-', 2)):
+  for side, ls, k in ((('cut', '-', 0),) if rs_only else (('cut', '--', 0), ('full', '-', 2))):
     ax_i.plot(eps[:, k], tab[f'aband2_{side}'] - 2., color=cw, ls=ls, lw=1.4)
     ax_i.plot(eps[:, k], tab[f'band_{side}'], color=cb, ls=ls, lw=1.4)
   for v, lab in ((-2./3., '$-2/3$'), (-1.5, '$-3/2$'), (-(p + 1.)/2., '$-(p+1)/2$')):
@@ -256,12 +267,13 @@ def plot_fig5(pairs=None, eps=None, tab=None, outdir=None, key=KEY, show=SHOW,
   ax_i.set_xlabel('$\\varepsilon_{\\rm rad}$')
   ax_i.set_ylabel('$\\alpha$')
   from matplotlib.lines import Line2D
-  ax_i.legend(handles=[Line2D([], [], color='k', ls='--', lw=1.2, label='RS'),
+  if not rs_only:
+   ax_i.legend(handles=[Line2D([], [], color='k', ls='--', lw=1.2, label='RS'),
                        Line2D([], [], color='k', ls='-', lw=1.2, label='RS+FS')],
               fontsize=9, loc='upper left', bbox_to_anchor=(0., 0.93), frameon=False)
   fig.tight_layout(w_pad=1.0)
   # names on the curves
-  for k, tag in EPS_STY:
+  for k, tag in (() if rs_only else EPS_STY):
     ax_e.text(CRANGE[1] + 0.1, eps[-1, k], 'RS+FS' if tag == 'tot' else tag,
               color=ssh.STY[tag]['color'], ha='left', va='center', fontsize=9)
   for (x, y, ha), text, c in ((LBL_FIXED, '$10^{-3}$–$10^{-2}\\,\\nu_{\\rm pk}$', cw),
