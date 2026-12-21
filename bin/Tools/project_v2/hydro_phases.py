@@ -82,7 +82,9 @@ def load_snapshot(key, t, its=None, ts=None):
   return d
 
 
-def plot_phase_snapshots(key='cooling_g100', snaps=PHASE_SNAPS, outdir=OUTDIR, suffix=''):
+def plot_phase_snapshots(key='cooling_g100', snaps=PHASE_SNAPS, outdir=OUTDIR, suffix='', tags=False):
+  '''tags: write each snapshot's phase name (the second element of `snaps`) in its panel title.
+  Off by default (author 2026-12-21: no sentences in figures); the caption names the phases.'''
   os.makedirs(outdir, exist_ok=True)
   its, ts = _snap_index(key)
   nrow = len(snaps)
@@ -113,7 +115,8 @@ def plot_phase_snapshots(key='cooling_g100', snaps=PHASE_SNAPS, outdir=OUTDIR, s
       P._style(ax)
     lab = 't = 0' if d.attrs['t'] == 0 else rf't = {_sci(d.attrs["t"])}\,{{\rm s}}'
     LR = d.attrs['LR'] if abs(d.attrs['LR']) > 5e-3 else 0.
-    axes[r, 0].set_title(rf'$\bf{{{chr(97 + r)}}}$   {tag}:   ${lab}$,  '
+    head = rf'$\bf{{{chr(97 + r)}}}$   ' + (f'{tag}:   ' if tags else '')
+    axes[r, 0].set_title(head + rf'${lab}$,  '
                          rf'$\log_{{10}}(R_{{\rm CD}}/R_0) = {LR:.2f}$',
                          loc='left', fontsize=9)
     for c, ylab in enumerate((r'$\rho$ [code]', r'$\Gamma$', r'$p$ [code]')):
