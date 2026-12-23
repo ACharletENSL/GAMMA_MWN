@@ -20,10 +20,11 @@ Shell, newest elements in fast cooling (Q < 1): cooled line Q nu^-p/2 above nu'_
 Electrons below gamma_e = sqrt(2) do not radiate: each tail stops at the element whose minimum (slow cooling) or maximum
 (fast cooling) is sqrt(2), which moves up after the crossing as all the electrons cool adiabatically.
 After the crossing: no young electrons; the shape at the crossing ends at the last element's break (Q^2) and shifts
-rigidly. Self-absorption frequency of the shell (nu_a, dotted vertical lines; author 2026-11-13): one-zone thin = thick
-flux, absolute values from the fiducials at T_dec evolved with tab:indices. Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
+rigidly. Self-absorption frequency of the shell (nu_a, dotted vertical lines; author 2026-11-13): total optical
+depth of the layered elements = 1 (2026-12-23; nu_a_onezone before), absolute values from the fiducials at T_dec evolved with tab:indices. Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
 """
 import os
+from functools import lru_cache
 import numpy as np
 import rs_analytic_spectra as _ras
 from rs_analytic_spectra import G, AFTER, inj_indices, KEJ, P, TITLES, T_OBS
@@ -84,27 +85,55 @@ FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=1e-4, n=1., Astar=0.01, xi=10., xi
 # optically thin (scan notes/scripts/ssa_fiducial_scan.py)
 NS06 = {0.: 0.106, 2.: 0.025}       # Gamma_34 - 1 of the self-similar solution for k_ej = 1.5 (planar runs, 2026-11-12)
 TAU_DEC_STRAT_THICK = 1e4            # t'_inj/t'_0 at T_dec, i.e. R_0 ~ 1e-3 to 1e-4 R_dec
-T_RS = {'thin': 1., 'thick': 10., 'strat': np.inf}
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'figures', 'cooling_distributions',
                    'rs_observed_spectra.png')
 
 
-def thin_crossing(k):
-  """thin shell (Delta_4 = R/Gamma_4^2): Newtonian reverse shock of Eqs. phi_rs, rs_inj (author 2026-12-12: power-law
-  limits only), dN3/N_ej = (4 phi/3) dR/R with phi^2 = (3-k)(R/R_dec)^(3-k), so N3/N_ej = 8 phi/(3(3-k)): the crossing is
-  at phi = 3(3-k)/8, R_RS/R_dec = (phi^2/(3-k))^(1/(3-k)), Gamma_34 - 1 = phi^2/2 (k=0: phi = 9/8, beyond the Newtonian
-  limit; k=2: phi = 3/8). Returns phi, R_RS/R_dec, Gamma_34 - 1."""
-  phi = 3*(3 - k)/8
-  return phi, (phi**2/(3 - k))**(1/(3 - k)), phi**2/2
+@lru_cache(maxsize=None)
+def planar(kd, k):
+  """exact planar reverse shock (2026-12-23, author: exact normalizations, limiting indices): pressure balance
+  (Gamma_34^2-1) n'_4 = Gamma_3^2 n'_1 with hat_gamma = (4 Gamma_34+1)/(3 Gamma_34); with x = n'_4/(Gamma_4^2 n'_1)
+  (Eq. Upsilon) and the rapidity h between regions 3 and 4, exp(2h) = 1 + 2/sqrt(x), Gamma_34 = cosh h,
+  Gamma_3 = Gamma_4 exp(-h). Shock speed beta_34/3 in the shocked ejecta. Grids in R/R_dec up to the crossing: r,
+  Gamma_34, Gamma_3/Gamma_4, N_3/N_ej, T/T_dec = int dr (Gamma_4/Gamma_3)^2"""
+  U0 = 1/FID['xi']                                # Upsilon_0 = R_dec/(Gamma_4^2 Delta_4,0) of the thick shell
+  r = np.geomspace(1e-9, 1e2, 110001)
+  x = r**(k - 3)/(3 - k) if kd == 'thin' else U0*r**(k - 2)/(3 - k)
+  h = .5*np.log1p(2/np.sqrt(x))
+  b = np.tanh(h)/3
+  dN = (np.exp(2*h)*(1 + b)/(1 - b) - 1)/2*(1/r if kd == 'thin' else U0)
+  cum = lambda f: np.concatenate([[0.], np.cumsum(.5*(f[1:] + f[:-1])*np.diff(r))])
+  N, T = cum(dN), r[0] + cum(np.exp(2*h))
+  i = np.searchsorted(N, 1.)
+  at = lambda f: np.interp(1., N, f)
+  return [np.append(f[:i], at(f)) for f in (r, np.cosh(h), np.exp(-h), N, T)]
+
+
+def planar_at(kd, k, T):
+  """(R/R_dec, Gamma_34, Gamma_3/Gamma_4, N_3/N_ej) at min(T, T_RS)"""
+  r, G34, g3, N, Tg = planar(kd, k)
+  lT, lTg, lf = np.log(min(T, Tg[-1])), *_planar_logs(kd, k)
+  return tuple(float(np.exp(np.interp(lT, lTg, f))) for f in lf)
+
+
+@lru_cache(maxsize=None)
+def _planar_logs(kd, k):
+  r, G34, g3, N, Tg = planar(kd, k)
+  return np.log(Tg[1:]), [np.log(f[1:]) for f in (r, G34, g3, N)]
+
+
+def T_rs(kd, k):
+  """observer time of the end of the injection, in T_dec"""
+  return np.inf if kd == 'strat' else float(planar(kd, k)[4][-1])
 
 
 def gm_from(G34m1):
   return FID['eps_e']/FID['xi_e']*G34m1*MP/ME*(P - 2)/(P - 1)
 
 
-def fiducial(kd, k):
-  """gamma_m,i and Q = gamma_c/gamma_m of the newest element at T_dec, and tau_inj at T_dec"""
-  E, G4, xi = FID['E'], FID['G4'], FID['xi']
+@lru_cache(maxsize=None)
+def _fiducial(kd, k):
+  E, G4 = FID['E'], FID['G4']
   if k == 0.:
     rho = FID['n']*MP
     R = (3*E/(4*np.pi*rho*C**2*G4**2))**(1/3)
@@ -113,19 +142,26 @@ def fiducial(kd, k):
     R = E/(4*np.pi*A*G4**2*C**2)
     rho = A/R**2
   g = G[kd](k)
-  if kd == 'thin':
-    G34m1, G3 = thin_crossing(k)[2], G4
-  elif kd == 'thick':
-    phi = np.sqrt((3 - k)*xi)
-    G34 = np.sqrt(phi/2)
-    G34m1, G3 = G34 - 1, G4/(G34 + np.sqrt(G34**2 - 1))
+  if kd == 'strat':                               # Gamma_34 of NS06, T = R/[2(1+2g) Gamma_3^2 c]
+    G34, N = 1 + NS06[k], 1.
+    b = G34 - np.sqrt(G34**2 - 1)
+    r = ((1 + 2*g)*b**2)**(1/(1 + 2*g))
+    g3 = b*r**-g
   else:
-    G34m1, G3 = NS06[k], G4
-  gm = gm_from(G34m1)
-  epsB = 2*FID['sigma4']*(1 + G34m1)/G34m1
-  gc = (1 + g)*3*ME/(16*SIGT*epsB*G3*rho*R)
+    r, G34, g3, N = planar_at(kd, k, np.inf if kd == 'thin' else 1.)
+  R, rho, G3 = R*r, rho*r**(-k), G4*g3
+  gm = gm_from(G34 - 1)
+  epsB = 2*FID['sigma4']*G34/(G34 - 1)
+  efac = 4*G34/(G34 + 1)                          # e'_3/(Gamma_3^2 rho_ext c^2): 2 Newtonian, 4 relativistic
+  gc = (1 + g)*3*ME/(4*efac*SIGT*epsB*G3*rho*R)
   tau = (gm/np.sqrt(2))**(1/(3 - k)) if kd == 'thin' else TAU_DEC_STRAT_THICK
-  return dict(gm=gm, gc=gc, Q=gc/gm, epsB=epsB, G34m1=G34m1, tau=tau, R=R, G3=G3, rho=rho)
+  return dict(gm=gm, gc=gc, Q=gc/gm, epsB=epsB, G34m1=G34 - 1, tau=tau, R=R, G3=G3, rho=rho, efac=efac, N=N, r=r)
+
+
+def fiducial(kd, k):
+  """gamma_m,i and Q = gamma_c/gamma_m of the newest element, and tau_inj, at the crossing (thin shells) or at T_dec
+  (thick shells, stratified ejecta), at the radius reached then"""
+  return dict(_fiducial(kd, k))
 
 
 def indices(kd, k):
@@ -166,10 +202,10 @@ def state(kd, k, T):
   adiabatically shifted after the crossing), at T (units of T_dec)"""
   f, ix = fiducial(kd, k), indices(kd, k)
   if kd == 'thin':
-    tau, Q, Tc = f['tau'], f['Q'], 1.
+    tau, Q, Tc = f['tau'], f['Q'], T_rs(kd, k)
     gm = f['gm']
   else:
-    Tc = min(T, T_RS[kd])
+    Tc = min(T, T_rs(kd, k))
     c = inj_indices(kd, k)[2]                   # d ln tau / d ln T
     tau = f['tau']*Tc**c
     Q = f['Q']*(tau/f['tau'])**ix['qexp']
@@ -181,12 +217,20 @@ def state(kd, k, T):
 
 
 def t_over_tf(kd, k, T):
-  """t'/t'_f: 1 during the injection, (T/T_c)^((1+g_b)/(1+2g_b)) after the crossing (thin shells: T_c = T_dec in state)"""
-  Tc = 1. if kd == 'thin' else min(T, T_RS[kd])
+  """t'/t'_f: 1 during the injection, (T/T_c)^((1+g_b)/(1+2g_b)) after the crossing at T_c (thin shells: T_cross, before
+  T_dec; 2026-12-23)"""
+  Tc = T_cross(kd, k) if kd == 'thin' else min(T, T_rs(kd, k))
   if T <= Tc:
     return 1.
   gb = after_ln_g(kd, k)[1]
   return (T/Tc)**((1 + gb)/(1 + 2*gb))
+
+
+def _u_tr(ix, Q):
+  """t'_tr/t'_inj for a latest element in slow cooling (Q >= 1): the elements older than this are in fast cooling. For
+  eta = zeta (thin shell in a wind, constant eps_B) all the elements have the same gamma_c/gamma_m = Q: none is"""
+  d = ix['eta'] - ix['zeta']
+  return 0. if abs(d) < 1e-9 else Q**(-1/d)
 
 
 def lines_shell(kd, k, T, during=None):
@@ -202,7 +246,7 @@ def lines_shell(kd, k, T, during=None):
   lo13, hi13 = -(P - 1)/2, 1/3
   info = dict(tau=tau, Q=Q, during=during)
   if Q >= 1:                                    # newest elements in slow cooling
-    utr = Q**(-1/(ix['eta'] - ix['zeta']))      # (t'_tr/t'_inj): older elements in fast cooling
+    utr = _u_tr(ix, Q)                          # (t'_tr/t'_inj): older elements in fast cooling
     # 2026-12-12 (author: smooth the switch): the elements injected within the last dynamical time, t' - t'_i < t'_i/|s|
     # (Eq. eta_zeta), have not reached their late-age state: they are young electrons and radiate whatever their regime
     s_ = abs(ix['s'])
@@ -340,12 +384,23 @@ def lag_factor(a, b, g, geff):
 
 
 @lru_cache(maxsize=None)
+def _epsilon_table(kd, k):
+  """ln T_i and epsilon on a fine grid (cumulative trapezoid in T; g_sh varies continuously in the exact solution)"""
+  lT = np.linspace(-40., 12., 26001)
+  if kd != 'strat':
+    lT = np.sort(np.append(lT, np.log(T_rs(kd, k))))
+  T = np.exp(lT)
+  f = np.array([g_sh(kd, k, x)**2 - 1. for x in T])
+  return lT, (f[0]*T[0] + np.concatenate([[0.], np.cumsum(np.diff(T)*(f[1:] + f[:-1])/2)]))/T
+
+
+@lru_cache(maxsize=None)
 def epsilon(kd, k, lTi):
   """delay of the electrons injected at the observer time T_i = exp(lTi), in units of T_i: the shock front, slower than
   the shocked ejecta, reaches each radius later; its photons from R_i arrive after those of the shared-Gamma(R)
   trajectory by int_0^{T_i} (g_sh^2 - 1) dT' (both line-of-sight times scale as R^(1+2g); App. C.6)"""
-  Ti = np.exp(lTi)
-  return quad(lambda x: g_sh(kd, k, x)**2 - 1., 0., Ti, limit=200)[0]/Ti
+  lT, e = _epsilon_table(kd, k)
+  return float(np.interp(lTi, lT, e))
 
 
 def _eps(kd, k, Ti):
@@ -382,7 +437,7 @@ def segment_K(kd, k, T, which, segs, during, a_of, T_lag):
   tau, Q, dur, gm = state(kd, k, T_state)
   gc = G[kd](k)                                    # deceleration index of the injection phase
   qc = (1 + 2*gc)/(1 + gc)                         # T_i/T_f = u^qc during the injection
-  T_f = T_now if (during or ext) else (Tx if kd == 'thin' else min(T, T_RS[kd]))
+  T_f = T_now if (during or ext) else (Tx if kd == 'thin' else min(T, T_rs(kd, k)))
   u0 = 1/tau
   if which == 'usual':
     lo_inj, e_inj, e_low = u0, 1 + ix['kN'], 1 + ix['kN']
@@ -391,7 +446,7 @@ def segment_K(kd, k, T, which, segs, during, a_of, T_lag):
     u_sc = (r2/gm)**(1/ix['zeta']) if gm > r2 else 1.
     s_ = abs(ix['s'])
     uy = t_over_tf(kd, k, T_state)*s_/(1 + s_)
-    utr = min(Q**(-1/(ix['eta'] - ix['zeta'])), uy) if Q >= 1 else uy
+    utr = min(_u_tr(ix, Q), uy) if Q >= 1 else uy
     if _homogeneous_nofreeze(ix, Q):
       utr = 0.
     lo_inj, e_inj, e_low = max(u0, utr, u_sc), ix['ehi'], ix['elo']
@@ -547,16 +602,7 @@ def _apply_lag_const(kd, k, T, which, segs, anchor, during, a_of, T_lag):
 def observed(kd, k, T, nu, during=None, part='all', lag=False, T_lag=None):
   """F_nu / F_max^usual(T_dec) at nu / nu_m^usual(T_dec): (shell, usual). part = 'young': only the cooled segments of
   the latest electrons, above the cooling break during an injection (radiated just behind the shock); 'old': the rest"""
-  if kd == 'thin':
-    a, b = AFTER[(kd, k)]
-    lnu, lF = a*np.log(T), b*np.log(T)
-  else:
-    ai, bi, ci = inj_indices(kd, k)
-    Tc = min(T, T_RS[kd])
-    lnu, lF = ai*np.log(Tc), bi*np.log(Tc)
-    if T > T_RS[kd]:
-      a, b = AFTER[(kd, k)]
-      lnu, lF = lnu + a*np.log(T/Tc), lF + b*np.log(T/Tc)
+  lnu, lF = _units(kd, k, T)
   x = nu/np.exp(lnu)
   s, an, info = lines_shell(kd, k, T, during)
   u, au = lines_usual(kd, k, T, during)
@@ -590,11 +636,8 @@ def observed(kd, k, T, nu, during=None, part='all', lag=False, T_lag=None):
 
 
 def T_cross(kd, k):
-  """observer time of the end of the crossing, in T_dec: thin shells cross at R_RS of thin_crossing (Newtonian
-  limit of Eq. rs_inj), at T/T_dec = R/R_dec (coasting)"""
-  if kd == 'thin':
-    return thin_crossing(k)[1]
-  return T_RS[kd]
+  """observer time of the end of the crossing, in T_dec (exact planar solution)"""
+  return T_rs(kd, k)
 
 
 def g_phase(kd, k, T):
@@ -625,30 +668,40 @@ def los_extended(kd, k, T, nu, which, part='all', lag=False):
 def g_sh(kd, k, Te):
   """Gamma_3/Gamma_RS at the observer time Te (units of T_dec), from the speed of the reverse shock relative to the
   shocked ejecta, beta_34/3 (Sect. 3, Eq. inj_rate): g_sh = [(3+beta_34)/(3-beta_34)]^(1/2) (App. C.6), with Gamma_34
-  in the power-law limits of Sect. 5.1 (thin: Newtonian, phi^2 = (3-k)(R/R_dec)^(3-k); thick: relativistic,
-  Gamma_34 = (phi/2)^(1/2), floored at 1; stratified: NS06)"""
-  if kd == 'thin':
-    G34 = 1. + (3 - k)*min(Te, T_cross(kd, k))**(3 - k)/2
-  elif kd == 'thick':
-    g = G[kd](k)
-    R = min(Te, T_RS[kd])**(1/(1 + 2*g))
-    G34 = max(np.sqrt(np.sqrt((3 - k)*FID['xi']*R**(2 - k))/2), 1.)
-  else:
-    G34 = 1. + NS06[k]
+  of the exact planar solution (stratified: NS06)"""
+  G34 = 1. + NS06[k] if kd == 'strat' else planar_at(kd, k, Te)[1]
   b = np.sqrt(1. - 1./G34**2)/3
   return np.sqrt((1 + b)/(1 - b))
 
 
+def _units(kd, k, T):
+  """logs of the frequency and flux units of observed(), nu_m and F_max of the newest element at T relative to those of
+  the usual model (constant eps_B) at T_dec: injection laws until T_RS, laws after the crossing beyond. Both fields agree
+  at the time of fiducial(): the crossing for thin shells, T_dec for the others"""
+  Tref = T_rs(kd, k) if kd == 'thin' else 1.
+  return _units_raw(kd, k, T) - _units_raw(kd, k, Tref) + _units_ref(kd, k)
+
+
+@lru_cache(maxsize=None)
+def _units_ref(kd, k):
+  """same logs for the constant eps_B at the time of fiducial() (independent of the current field)"""
+  now = FIELD
+  use_field('ceps')
+  off = _units_raw(kd, k, T_rs(kd, k) if kd == 'thin' else 1.) - _units_raw(kd, k, 1.)
+  use_field(now)
+  return off
+
+
+def _units_raw(kd, k, t):
+  ai, bi, _ = inj_indices(kd, k)
+  a, b = AFTER[(kd, k)]
+  tc = min(t, T_rs(kd, k))
+  up = np.log(t/tc)
+  return np.array([ai*np.log(tc) + a*up, bi*np.log(tc) + b*up])
+
+
 def _lnu(kd, k, T):
-  """log of the frequency unit of observed() (nu_m of the latest element, in nu_m^usual(T_dec)) at T"""
-  if kd == 'thin':
-    return AFTER[(kd, k)][0]*np.log(T)
-  ai = inj_indices(kd, k)[0]
-  Tc = min(T, T_RS[kd])
-  lnu = ai*np.log(Tc)
-  if T > T_RS[kd]:
-    lnu += AFTER[(kd, k)][0]*np.log(T/Tc)
-  return lnu
+  return _units(kd, k, T)[0]
 
 
 def observed_full(kd, k, T, nu, which='shell', n=2400, span=18., gsh=True):
@@ -680,28 +733,146 @@ def after_lB(kd, k):
 ECH = 4.8032e-10
 
 
-def nu_a(kd, k, T):
-  """self-absorption frequency of the shell, in units of nu_m^usual(T_dec) (same mapping as observed()).
+def _kernels():
+  """tables of the isotropic kernel K(y) = p'_nu'/p'_syn (App. A, y = nu'/nu'_syn) and of the absorption kernel
+  K_a(y) = (1/gamma) d(gamma^2 K)/dgamma = 2 (K - dK/dln y), on ln y; power law 1/3 below the table, 0 above"""
+  global _KT
+  if _KT is None:
+    from cooling_shell_spectrum import kernel_full
+    ly = np.linspace(-20., 5.5, 4001)
+    K = np.maximum(kernel_full(np.exp(ly)), 0.)
+    _KT = (ly, K, 2*(K - np.gradient(K, ly)))
+  return _KT
+
+
+_KT = None
+
+
+def _kern(tab, ly):
+  l0 = _KT[0]
+  return np.where(ly < l0[0], tab[0]*np.exp((np.minimum(ly, l0[0]) - l0[0])/3), np.interp(ly, l0, tab, right=0.))
+
+
+def element_sum(nup, N, gmin, gmax, B, R, gcut=np.sqrt(2.), nv=240):
+  """comoving luminosity and radial optical depth of each fluid element at nu' = nup (App. E, 2026-12-23): element i
+  holds N[i] electrons, injected as a power law -p, with its own minimum gmin, maximum gmax (Eq. edge_ti) and field B.
+  Electron by electron: gamma = 1/(1/(gmin v) + 1/gmax), v^(1-p) dln v; electrons below gcut neither emit nor absorb.
+  Returns dL, dtau (len(nup), len(N))"""
+  ly0, K, Ka = _kernels()
+  lv = np.linspace(0., np.log(1e6), nv)
+  w = np.exp((1 - P)*lv); w[[0, -1]] *= .5; w /= w.sum()
+  v = np.exp(lv)
+  dL, dt = np.zeros((len(nup), len(N))), np.zeros((len(nup), len(N)))
+  for i in range(len(N)):
+    g = 1/(1/(gmin[i]*v) + 1/gmax[i])
+    ok = g >= gcut
+    if not ok.any():
+      continue
+    g, wi = g[ok], w[ok]
+    ps = 0.353*SIGT*ME*C**2*B[i]/ECH
+    ly = np.log(nup)[:, None] - np.log(1.26*g**2*ECH*B[i]/(2*np.pi*ME*C))
+    dL[:, i] = N[i]*ps*(_kern(K, ly)*wi).sum(1)
+    dt[:, i] = N[i]*ps/(4*np.pi*R**2)/(8*np.pi*ME*nup**2)*(_kern(Ka, ly)*wi/g).sum(1)
+  return dL, dt
+
+
+def transfer(dL, dt, order='rs'):
+  """luminosity of the layered shell, elements in order of injection: 'rs' the oldest in front (reverse shock, contact
+  discontinuity towards the observer), 'fs' the latest in front (forward shock), 'mixed' one zone, L (1 - e^-tau)/tau"""
+  esc = lambda t: np.where(t > 1e-8, -np.expm1(-t)/np.maximum(t, 1e-300), 1.)
+  if order == 'mixed':
+    return dL.sum(1)*esc(dt.sum(1))
+  if order == 'fs':
+    dL, dt = dL[:, ::-1], dt[:, ::-1]
+  return (dL*esc(dt)*np.exp(-(np.cumsum(dt, 1) - dt))).sum(1)
+
+
+def shell_NBR(kd, k, T):
+  """accelerated electrons, field of the latest element, and radius at T (absolute; see nu_a_onezone)"""
+  f, r = fiducial(kd, k), rows(k)[kd]
+  Nej = FID['xi_e']*FID['E']/(FID['G4']*MP*C**2)
+  B = np.sqrt(8*np.pi*f['epsB']*f['efac']*f['G3']**2*f['rho']*C**2)
+  g, N, R, Tc = G[kd](k), Nej*f['N'], f['R'], T_rs(kd, k)   # thin shells: state at the crossing, also before it
+  if kd != 'thin':
+    Tc = min(T, Tc)
+    c = inj_indices(kd, k)[2]
+    N *= Tc**(c*(1 + r['kN'])); B *= Tc**(-c*r['kB']); R *= Tc**(1/(1 + 2*g))
+  if T > Tc:
+    lnb, gb = after_ln_g(kd, k)
+    B *= (T/Tc)**(-(1 + gb)*after_lB(kd, k)/(1 + 2*gb)); R *= (T/Tc)**(1/(1 + 2*gb))
+  return N, B, R
+
+
+def shell_elements(kd, k, T, n=400):
+  """fluid elements of the shell at T, in order of injection: u = t'_i/t'_f, N, minimum and maximum Lorentz factors
+  (exact Eq. edge_ti; after the crossing the cooling restarts in the field of each element, Eq. restart), field"""
+  r, ix = rows(k)[kd], indices(kd, k)
+  N, B, R = shell_NBR(kd, k, T)
+  tau, Q, _, gm = state(kd, k, T)
+  edges = np.concatenate([np.linspace(-np.log(tau), -.05, n), -np.geomspace(.05, 1e-7, n//2)[1:], [0.]])
+  e = 1 + r['kN']
+  Ni = N*np.diff(np.exp(e*edges))/(1 - tau**(-e))
+  u = np.exp((edges[1:] + edges[:-1])/2)
+  s, D = ix['s'], ix['D']
+  gM = Q*gm*u**(r['ln']/3 + 2*r['kB'] - 1)*(s/(1 - u**s) if abs(s) > 1e-9 else -1/np.log(u))
+  x = t_over_tf(kd, k, T)
+  if x > 1:
+    lnb = after_ln_g(kd, k)[0]
+    sb = lnb/3 + 2*after_lB(kd, k) - 1
+    gM = 1/(1/gM + u**(-2*D)*(1 - x**(-sb))/(sb*Q*gm))
+  return dict(u=u, N=Ni, gmin=gm*u**ix['zeta'], gmax=gM, B=B*u**(-D), R=R, gm=gm, B0=B)
+
+
+def nu_a(kd, k, T, full=False, n=400):
+  """self-absorption frequency of the shell along the line of sight, in units of nu_m^usual(T_dec): radial optical depth
+  of all the fluid elements, each with its own electrons and field, equal to one (GS02 Eq. A20 in injection time; App. E,
+  2026-12-23). It does not depend on the order of the elements. full: dict with nu_a/nu_m(T), the injection times
+  (t'_i/t'_f) that hold 16, 50, 84% of tau and of the thin emission at nu_a, and the closure Lorentz factor gamma_a"""
+  el = shell_elements(kd, k, T, n)
+  num = 1.26*el['gm']**2*ECH*el['B0']/(2*np.pi*ME*C)
+  arg = [el[c] for c in ('N', 'gmin', 'gmax', 'B', 'R')]
+  x = np.geomspace(1e-12, 1e4, 161)
+  tt = element_sum(x*num, *arg)[1].sum(1)
+  j = np.nonzero(tt > 1)[0][-1]
+  for _ in range(3):
+    x = np.geomspace(x[j], x[j + 1], 9)
+    tt = element_sum(x*num, *arg)[1].sum(1)
+    j = min(np.nonzero(tt >= 1)[0][-1], 7) if (tt >= 1).any() else 0
+  xa = np.sqrt(x[j]*x[j + 1])
+  scale = observed_shift(kd, k, T)
+  if not full:
+    return xa*scale, False
+  dL, dt = element_sum(np.array([xa*num]), *arg)
+  q = lambda a: [el['u'][np.searchsorted(np.cumsum(a[0])/a[0].sum(), f)] for f in (.16, .5, .84)]
+  gdom = dict(gabs=float(np.exp((dt[0]*np.log(np.minimum(el['gmin'], el['gmax']))).sum()/dt[0].sum())))
+  return dict(xa=xa, nu=xa*scale, abs=q(dt), em=q(dL), num=num, el=el, tau=dt[0], L=dL.sum(),
+              gamma_a=dL.sum()/(16*np.pi**2*el['R']**2*ME*(xa*num)**2), **gdom)
+
+
+def observed_shift(kd, k, T):
+  """nu_m^usual(T)/nu_m^usual(T_dec) along the line of sight"""
+  return float(np.exp(_lnu(kd, k, T)))
+
+
+def nu_a_onezone(kd, k, T):
+  """former estimate of nu_a (until 2026-12-23), kept for comparison, in units of nu_m^usual(T_dec) (mapping of observed()).
   One zone (App. D): optically thin comoving luminosity L' = N_e p'_syn ell(x) (ell: the shell broken power law in units
   of the usual peak, x = nu'/nu'_m of the newest element) meets the optically thick one, 16 pi^2 R^2 m_e nu'^2 gamma_nu'
   (Eq. L_thick without its factor of order unity, gamma_nu' floored at sqrt 2), with gamma_nu' in the newest field.
-  Absolute values at T_dec from the fiducials: R = R_dec, B'^2 = 8 pi eps_B 4 Gamma_3^2 rho c^2, N_e = N_ej (thin),
-  N_ej (T_dec/T_RS)^((4-k)/(2(1+2g))) (thick), E/(Gamma_4 m_p c^2) (stratified); then the power laws of tab:indices:
+  Absolute values at T_dec from the fiducials: R, B'^2 = 8 pi eps_B e'_3 and N_e = N_3 of
+  fiducial(), E/(Gamma_4 m_p c^2) for stratified ejecta; then the power laws of tab:indices:
   N_e ~ tau^(1+kappa_N), B' ~ tau^(-kappa_B) of the newest element during the injection, R ~ T^(1/(1+2g)); after the
   crossing N_e constant, B' ~ t'^(-lambda_B,b), R ~ T^(1/(1+2g_b))."""
   f, r = fiducial(kd, k), rows(k)[kd]
   Nej = FID['xi_e']*FID['E']/(FID['G4']*MP*C**2)    # accelerated electrons
-  B0 = np.sqrt(8*np.pi*f['epsB']*4*f['G3']**2*f['rho']*C**2)
+  B0 = np.sqrt(8*np.pi*f['epsB']*f['efac']*f['G3']**2*f['rho']*C**2)
   g = G[kd](k)
-  if kd == 'thin':
-    N0, Tc = Nej, 1.
-  elif kd == 'thick':
-    N0, Tc = Nej*(1/T_RS[kd])**((4 - k)/(2*(1 + 2*g))), min(T, T_RS[kd])
-  else:
-    N0, Tc = Nej, T
-  if kd == 'thin':
+  N0 = Nej*f['N']
+  if kd == 'thin':                                # before the crossing: the state at the crossing
+    Tc = T_rs(kd, k)
     N, B, R = N0, B0, f['R']
   else:
+    Tc = min(T, T_rs(kd, k))
     c = inj_indices(kd, k)[2]
     N = N0*Tc**(c*(1 + r['kN']))
     B = B0*Tc**(-c*r['kB'])
@@ -724,14 +895,7 @@ def nu_a(kd, k, T):
   over = np.nonzero((thick > ell) & (ell > 0))[0]
   thick_all = len(over) == 0                    # optically thick up to the highest frequency of the shell
   xa = x[ell > 0].max() if thick_all else x[over[0]]
-  # observed mapping of observed(): x in units of nu_m^usual(T)
-  if kd == 'thin':
-    lnu = AFTER[(kd, k)][0]*np.log(T)
-  else:
-    ai = inj_indices(kd, k)[0]
-    lnu = ai*np.log(min(T, T_RS[kd]))
-    if T > T_RS[kd]:
-      lnu += AFTER[(kd, k)][0]*np.log(T/T_RS[kd])
+  lnu = _lnu(kd, k, T)                          # observed mapping of observed()
   return xa*np.exp(lnu), thick_all
 
 
@@ -753,7 +917,7 @@ def report():
         c = inj_indices(kd, k)[2]
         if ix['qexp'] != 0:
           Tsw = (1/f['Q'])**(1/(ix['qexp']*c))
-          print(f"     newest element switches regime at T/T_dec = {Tsw:.3g} (injection until {T_RS[kd]})")
+          print(f"     newest element switches regime at T/T_dec = {Tsw:.3g} (injection until {T_rs(kd, k)})")
 
 
 GUIDE_COL = {'SC': '#7b3fa0', 'FC': '#8c5a2b'}
@@ -837,7 +1001,7 @@ def figure(out=OUT):
       # the frozen toroidal field (solid); no self-absorption frequency
       for model, ls, lw, lwi in (('ceps', '--', 1.1, 0.9), ('tor', '-', 1.4, 1.)):
         use_field(model)
-        curves = []
+        curves, full = [], []
         for c, T in zip(cols, T_OBS):            # observed spectra, summed over the latitudes (2026-12-11)
           F = observed_full(kd, k, T, nu)
           draw = [(F, ls, lw)]
@@ -853,16 +1017,19 @@ def figure(out=OUT):
           axi.semilogx(nu[ok], idx, color=c, lw=lwi, ls=ls)
           sel = F[ok] > 1e-5*F.max()              # where the curve is drawn
           curves.append((nu[ok][sel], idx[sel]))
+          full.append((nu[ok], idx))              # the index panels draw the whole curve
           hi = max(hi, F.max())
         vals = guide_values(kd, k)
         shown = present(nu, curves, vals)
+        if 'cool' not in shown:                   # -p/2 also where only the index panel shows it (thin k=0, 2026-12-23)
+          shown += present(nu, full, {'cool': vals['cool']})
         if 'HL' in shown:                         # b_HL is a segment of the times after the crossing only (2026-12-18:
           after = [cv for cv, T in zip(curves, T_OBS) if T > T_cross(kd, k)]   # the cooled segment, slightly
           if 'HL' not in present(nu, after, {'HL': vals['HL']}):             # steepened by the delays, matched it)
             shown.remove('HL')
         used.update(shown)
-        for n in shown:                           # constant eps_B tails named by their value (symbols: toroidal)
-          lab = GUIDES[n][0] if (model == 'tor' or n in ('13', 'half', 'inj', 'cool')) else _frac_label(vals[n])
+        for n in shown:                           # tails named by their value, both field models (author 2026-12-20)
+          lab = GUIDES[n][0] if n in ('13', 'half', 'inj', 'cool') else _frac_label(vals[n])
           if not any(abs(vals[n] - v) < 0.02 for v, _ in levs):
             levs.append((vals[n], lab))
           print(f'  {kd} k={k:.0f} {model}: guide {n}={vals[n]:.3f}')
@@ -901,7 +1068,7 @@ def figure(out=OUT):
         axi.set_yticklabels([])
   key = [Line2D([], [], color='k', lw=1.4), Line2D([], [], color='k', lw=1.1, ls='--'),
          Line2D([], [], color='k', lw=1., ls=':')] + [Line2D([], [], color=c, lw=1.4) for c in cols]
-  labs = ['toroidal field', r'constant $\epsilon_B$', 'usual model'] + \
+  labs = ['tangential field', r'constant $\epsilon_B$', 'usual model'] + \
          [rf'$T/T_{{\rm dec}}={a:g}$' for a in T_OBS]
   fig.legend(key, labs, loc='lower center', ncol=6, fontsize=FS_LAB - 1, frameon=False, handlelength=1.8,
              columnspacing=1.2, bbox_to_anchor=(0.5, 0.905))
