@@ -24,13 +24,23 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'figures', 
                    'rs_observed_spectra.png')
 
 
+# Tangential field of the ejecta (author + J. Granot 2026-12-24): 'mass' = one magnetic flux per unit mass in all the ejecta,
+# B'/(n'R) constant before and after the shock, so that sigma_4 ~ n'_4 R^2 follows the spreading (thin ~ 1/R, thick constant,
+# stratified R^(2-k-2g)) and kappa_B = kappa_n - 1/(1+g), the counterpart of lambda_B = lambda_n - 1/(1+g);
+# 'const' = same sigma_4 in all the ejecta (until 2026-12-24). Set by rs_bpl_spectra.use_flux(), or RS_FLUX=const
+FLUX = os.environ.get('RS_FLUX', 'mass')
+assert FLUX in ('mass', 'const'), f"RS_FLUX={FLUX}: 'mass' or 'const'"
+
+
 def rows(k):
   g = (3 - k)/(1 + KEJ)
-  return {'thin': dict(ln=3*k/5, kN=(1 - k)/2, km=k - 3, lB=(3*k - 5)/5, kB=1.5),
+  kB_thin = 2. if FLUX == 'mass' else 1.5
+  kB_strat = (2*g + k - 1)/(1 + g) if FLUX == 'mass' else (2*g + k)/(2*(1 + g))
+  return {'thin': dict(ln=3*k/5, kN=(1 - k)/2, km=k - 3, lB=(3*k - 5)/5, kB=kB_thin),
           'thick': dict(ln=3*(2 + k)/(2*(6 - k)), kN=(2 - k)/(6 - k), km=-(2 - k)/(6 - k),
                         lB=(3*k - 2)/(2*(6 - k)), kB=(2 + k)/(6 - k)),
           'strat': dict(ln=3*(2*g + k)/(5*(1 + g)), kN=KEJ*g/(1 + g) - 1, km=0.,
-                        lB=(6*g + 3*k - 5)/(5*(1 + g)), kB=(2*g + k)/(2*(1 + g)))}
+                        lB=(6*g + 3*k - 5)/(5*(1 + g)), kB=kB_strat)}
 
 
 def S_step(x):

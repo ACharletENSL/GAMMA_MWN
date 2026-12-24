@@ -24,7 +24,9 @@ rigidly. Self-absorption frequency of the shell (nu_a, dotted vertical lines; au
 depth of the layered elements = 1 (2026-12-23; nu_a_onezone before), absolute values from the fiducials at T_dec evolved with tab:indices.
 Normalizations: use_norm('limits') (default, Paper I since 2026-12-24) or use_norm('exact') (exact planar reverse shock),
 each without (default) or with (delays=True) the delays behind the shock; use_norm('exact', delays=True) is commit e6ab89d.
-From the shell, for any script: RS_NORM=exact RS_DELAYS=1 python3 ...  Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
+Magnetization: use_flux('mass') (default, Paper I since 2026-12-24: same magnetic flux per unit mass in all the ejecta,
+sigma_4 = FID['sigma4'] at R_dec in every case) or use_flux('const') (constant sigma_4 = 1e-4, commit 7f8e323).
+From the shell, for any script: RS_NORM=exact RS_DELAYS=1 RS_FLUX=const python3 ...  Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
 """
 import os
 from functools import lru_cache
@@ -32,8 +34,8 @@ import numpy as np
 import rs_analytic_spectra as _ras
 from rs_analytic_spectra import G, AFTER, inj_indices, KEJ, P, TITLES, T_OBS
 
-# Field models (author 2026-12-18): 'tor' = toroidal field frozen in the ejecta (B'_i ~ (Gamma_34 n'_i)^(1/2), then
-# B' ~ n'R; older elements keep stronger fields); 'ceps' = constant eps_B, B'^2 = 8 pi eps_B e' with the shared pressure e':
+# Field models (author 2026-12-18): 'tor' = toroidal field frozen in the ejecta (B' ~ n'R before and after
+# the shock with use_flux('mass'), B'_i ~ (Gamma_34 n'_i)^(1/2) with 'const'; older elements keep stronger fields); 'ceps' = constant eps_B, B'^2 = 8 pi eps_B e' with the shared pressure e':
 # homogeneous shell, kappa_B = lambda_B = hat_gamma lambda_n/2 (5/3 thin and stratified, 4/3 thick; after the crossing 5/3
 # thin, 4/3 BM). eps_B = the toroidal value of the latest element at T_dec (crossing for thin shells), so that both usual
 # models agree at T_dec. The usual model of the literature has a constant eps_B. Switch with use_field().
@@ -83,7 +85,8 @@ def _homogeneous_nofreeze(ix, Q):
   return True
 
 ME, MP, SIGT, C = 9.1094e-28, 1.6726e-24, 6.6524e-25, 2.9979e10
-FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=1e-4, n=1., Astar=0.01, xi=10., xi_e=0.01)   # xi_e: accelerated fraction
+SIGMA4 = {'mass': 1e-5, 'const': 1e-4}   # sigma_4 at R_dec: 1e-5 (author 2026-12-24) so that most of the thin shell radiates
+FID = dict(E=1e53, G4=300., eps_e=0.3, sigma4=SIGMA4[_ras.FLUX], n=1., Astar=0.01, xi=10., xi_e=0.01)   # xi_e: accelerated fraction
 # 2026-12-12 (author): xi_e 0.1 -> 0.01 (particle-in-cell ~2%) and A_* 0.1 -> 0.01 (tenuous wind), so that the tails are
 # optically thin (scan notes/scripts/ssa_fiducial_scan.py)
 NS06 = {0.: 0.106, 2.: 0.025}       # Gamma_34 - 1 of the self-similar solution for k_ej = 1.5 (planar runs, 2026-11-12)
@@ -106,9 +109,21 @@ def use_norm(model, delays=False):
   global NORM, DELAYS
   assert model in ('limits', 'exact')
   NORM, DELAYS = model, bool(delays)
+  _clear_caches()
+
+
+def _clear_caches():
   for f in list(globals().values()):              # all the cached functions depend on the normalizations
     if hasattr(f, 'cache_clear') and getattr(f, '__module__', None) == __name__:
       f.cache_clear()
+
+
+def use_flux(model):
+  """switch the magnetization of the ejecta ('mass' or 'const') and its value at R_dec (SIGMA4)"""
+  assert model in ('mass', 'const')
+  _ras.FLUX = model
+  FID['sigma4'] = SIGMA4[model]
+  _clear_caches()
 
 
 @lru_cache(maxsize=None)
@@ -180,6 +195,8 @@ def _fiducial(kd, k):
     R = E/(4*np.pi*A*G4**2*C**2)
     rho = A/R**2
   g = G[kd](k)
+  new = _ras.FLUX == 'mass'
+  x_dec = 1.                                      # radius at T_dec over that where the state is computed
   if NORM == 'exact':
     if kd == 'strat':                             # Gamma_34 of NS06, T = R/[2(1+2g) Gamma_3^2 c]
       G34, N = 1 + NS06[k], 1.
@@ -194,24 +211,81 @@ def _fiducial(kd, k):
     if kd == 'thin':                                # gamma_m, gamma_c, and field all at the crossing (author 2026-12-24)
       _, r, G34m1 = thin_crossing(k)
       G34 = 1 + G34m1
-    elif kd == 'thick':
-      G34 = np.sqrt(np.sqrt((3 - k)*FID['xi'])/2)
+    elif kd == 'thick':                             # state at the crossing R_RS = Upsilon_0^(-1/(4-k)) R_dec, evolved back to
+      if new:                                       # T_dec = Upsilon_0 T_RS with tab:indices (2026-12-24; was at R_dec)
+        r, x_dec = FID['xi']**(1/(4 - k)), FID['xi']**(-1/(1 + 2*g))
+      G34 = np.sqrt(np.sqrt((3 - k)*FID['xi'])/2)*r**((2 - k)/4)
       G3 = G4/(G34 + np.sqrt(G34**2 - 1))
       N = FID['xi']**(-(4 - k)/(2*(1 + 2*g)))
     else:
       G34 = 1 + NS06[k]
   R, rho = R*r, rho*r**(-k)
-  gm = gm_from(G34 - 1)
-  epsB = 2*FID['sigma4']*G34/(G34 - 1)
+  sig = FID['sigma4']
+  if new:                                         # sigma_4 ~ n'_4 R^2, normalized at R_dec
+    sig *= {'thin': 1/r, 'thick': 1., 'strat': r**(2 - k - 2*g)}[kd]
+  G34m1 = G34 - 1
+  gm = gm_from(G34m1)
+  epsB = 2*sig*G34/(G34 - 1)
   gc = (1 + g)*3*ME/(4*efac*SIGT*epsB*G3*rho*R)
+  if x_dec != 1.:                                 # thick shells: Gamma_3 ~ R^-g, Gamma_34 ~ R^g, eps_B constant
+    gm, G34m1, G3 = gm*x_dec**g, G34m1*x_dec**g, G3*x_dec**-g
+    r, R, rho, gc = r*x_dec, R*x_dec, rho*x_dec**-k, gc*x_dec**(g + k - 1)
   tau = (gm/np.sqrt(2))**(1/(3 - k)) if kd == 'thin' else TAU_DEC_STRAT_THICK
-  return dict(gm=gm, gc=gc, Q=gc/gm, epsB=epsB, G34m1=G34 - 1, tau=tau, R=R, G3=G3, rho=rho, efac=efac, N=N, r=r)
+  return dict(gm=gm, gc=gc, Q=gc/gm, epsB=epsB, G34m1=G34m1, tau=tau, R=R, G3=G3, rho=rho, efac=efac, N=N, r=r)
 
 
 def fiducial(kd, k):
   """gamma_m,i and Q = gamma_c/gamma_m of the newest element, and tau_inj, at the crossing (thin shells) or at T_dec
   (thick shells, stratified ejecta), at the radius reached then"""
-  return dict(_fiducial(kd, k))
+  f = dict(_fiducial(kd, k))
+  if FIELD == 'tor' and _ras.FLUX == 'mass':      # the injection starts where eps_B <= 1 - eps_e just behind the shock
+    f['tau'] = min(f['tau'], 1/_u_epsB(kd, k))
+  return f
+
+
+def epsB_injection(kd, k, u):
+  """eps_B just behind the shock for the element injected at t'_i = u t'_f, with t'_f the time of fiducial() (T_dec or crossing;
+  u > 1: later elements): 2 sigma_4 Gamma_34/(Gamma_34 - 1), with sigma_4 ~ n'_4 R^2 (use_flux('mass'))"""
+  f, g = _fiducial(kd, k), G[kd](k)
+  if FIELD == 'ceps' or kd == 'thick':            # thick: Gamma_34 >> 1
+    return f['epsB']*np.ones_like(u)
+  if kd == 'strat':
+    return f['epsB']*u**((2 - k - 2*g)/(1 + g) if _ras.FLUX == 'mass' else 0.)
+  x, sig = f['G34m1'], f['epsB']*f['G34m1']/(2*(1 + f['G34m1']))
+  y = x*u**(3 - k)
+  return 2*sig*(u**-1. if _ras.FLUX == 'mass' else 1.)*(1 + y)/y
+
+
+@lru_cache(maxsize=None)
+def _u_epsB(kd, k):
+  """injection time (over t'_f of fiducial()) after which eps_B <= 1 - eps_e, tangential field"""
+  u = np.geomspace(1e-9, 1., 200001)
+  bad = np.nonzero(epsB_injection(kd, k, u) > 1 - FID['eps_e'])[0]
+  return u[0] if len(bad) == 0 else u[min(bad[-1] + 1, len(u) - 1)]
+
+
+def check_epsB(T_max=1e3, verbose=False):
+  """energy conservation at injection: eps_B <= 1 - eps_e just behind the shock for every injected element, up to T_max T_dec,
+  for both fields. The later evolution of an element does not enter"""
+  now = FIELD
+  for model in ('tor', 'ceps'):
+    use_field(model)
+    for k in (0., 2.):
+      for kd in ('thin', 'thick', 'strat'):
+        f = fiducial(kd, k)
+        top = 1. if kd == 'thin' else min(T_max, T_rs(kd, k))**inj_indices(kd, k)[2]
+        e = epsB_injection(kd, k, np.geomspace(1/f['tau'], top, 4000))
+        assert e.max() <= (1 - FID['eps_e'])*(1 + 1e-9), (model, kd, k, e.max())
+        if verbose:
+          print(f'  eps_B at injection, {model:4s} {kd:5s} k={k:.0f}: first {e[0]:.2e} last {e[-1]:.2e} (tau_f {f["tau"]:.3g})')
+  use_field(now)
+
+
+def _n_tot(ix, u0, kd):
+  """electrons of the shell, int u^(1+kappa_N) dln u: from the first injected element, or, for thin shells with use_flux('mass'),
+  from R = 0, as the ejecta shocked before the injection starts stay in N_3"""
+  a = 1 + ix['kN']
+  return 1/a if kd == 'thin' and _ras.FLUX == 'mass' else _int(a, u0)
 
 
 def indices(kd, k):
@@ -305,7 +379,7 @@ def lines_shell(kd, k, T, during=None):
     if _homogeneous_nofreeze(ix, Q):
       utr = 0.
     ua = max(u0, utr, u_sc)
-    Ntot = _int(1 + ix['kN'], u0)
+    Ntot = _n_tot(ix, u0, kd)
     F = _int(ix['ehi'], ua)/Ntot
     Flo = _int(ix['elo'], ua)/Ntot
     info.update(utr=utr, F=F, Flo=Flo, mixed=utr > max(u0, u_fc), u_sc=u_sc, u_fc=u_fc, gm=gm)
@@ -872,7 +946,7 @@ def shell_elements(kd, k, T, n=400):
   tau, Q, _, gm = state(kd, k, T)
   edges = np.concatenate([np.linspace(-np.log(tau), -.05, n), -np.geomspace(.05, 1e-7, n//2)[1:], [0.]])
   e = 1 + r['kN']
-  Ni = N*np.diff(np.exp(e*edges))/(1 - tau**(-e))
+  Ni = N*np.diff(np.exp(e*edges))/(e*_n_tot(ix, 1/tau, kd))
   u = np.exp((edges[1:] + edges[:-1])/2)
   s, D = ix['s'], ix['D']
   gM = Q*gm*u**(r['ln']/3 + 2*r['kB'] - 1)*(s/(1 - u**s) if abs(s) > 1e-9 else -1/np.log(u))
@@ -961,6 +1035,7 @@ def nu_a_onezone(kd, k, T):
 
 
 def report():
+  check_epsB(verbose=True)
   for k in (0., 2.):
     for kd in ('thin', 'thick', 'strat'):
       f, ix = fiducial(kd, k), indices(kd, k)
@@ -1044,6 +1119,7 @@ def figure(out=OUT):
   matplotlib.use('Agg')
   import matplotlib.pyplot as plt
   from matplotlib.lines import Line2D
+  check_epsB()
   import aa_figstyle as aa                       # A&A pass (2026-12-14): 17 cm, vector PDF, no red-green
   # times as the blue ramp of Figs. 4-5 (light -> dark with time), in place of blue / orange-red / green
   cols = list(plt.cm.Blues([.45, .72, 1.]))
