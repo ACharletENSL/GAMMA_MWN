@@ -21,7 +21,10 @@ Electrons below gamma_e = sqrt(2) do not radiate: each tail stops at the element
 (fast cooling) is sqrt(2), which moves up after the crossing as all the electrons cool adiabatically.
 After the crossing: no young electrons; the shape at the crossing ends at the last element's break (Q^2) and shifts
 rigidly. Self-absorption frequency of the shell (nu_a, dotted vertical lines; author 2026-11-13): total optical
-depth of the layered elements = 1 (2026-12-23; nu_a_onezone before), absolute values from the fiducials at T_dec evolved with tab:indices. Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
+depth of the layered elements = 1 (2026-12-23; nu_a_onezone before), absolute values from the fiducials at T_dec evolved with tab:indices.
+Normalizations: use_norm('limits') (default, Paper I since 2026-12-24) or use_norm('exact') (exact planar reverse shock),
+each without (default) or with (delays=True) the delays behind the shock; use_norm('exact', delays=True) is commit e6ab89d.
+From the shell, for any script: RS_NORM=exact RS_DELAYS=1 python3 ...  Usage: python3 rs_bpl_spectra.py  -> report + figures/cooling_distributions/rs_observed_spectra.png
 """
 import os
 from functools import lru_cache
@@ -89,6 +92,25 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'figures', 
                    'rs_observed_spectra.png')
 
 
+# Normalizations of the reverse shock (author 2026-12-24): 'limits' = Newtonian (thin) or relativistic (thick) limit, as in
+# Paper I; 'exact' = exact planar solution, planar(). The indices are those of the limits in both cases, and stratified
+# ejecta take Gamma_34 from NS06. DELAYS: observed_full() includes the delays behind the shock (lag_factor). Set by use_norm()
+NORM = os.environ.get('RS_NORM', 'limits')
+DELAYS = os.environ.get('RS_DELAYS', '0') not in ('', '0')
+assert NORM in ('limits', 'exact'), f"RS_NORM={NORM}: 'limits' or 'exact'"
+
+
+def use_norm(model, delays=False):
+  """switch the normalizations ('limits' or 'exact') and the delays behind the shock of every function of this module; the
+  field model (use_field) is kept"""
+  global NORM, DELAYS
+  assert model in ('limits', 'exact')
+  NORM, DELAYS = model, bool(delays)
+  for f in list(globals().values()):              # all the cached functions depend on the normalizations
+    if hasattr(f, 'cache_clear') and getattr(f, '__module__', None) == __name__:
+      f.cache_clear()
+
+
 @lru_cache(maxsize=None)
 def planar(kd, k):
   """exact planar reverse shock (2026-12-23, author: exact normalizations, limiting indices): pressure balance
@@ -122,9 +144,25 @@ def _planar_logs(kd, k):
   return np.log(Tg[1:]), [np.log(f[1:]) for f in (r, G34, g3, N)]
 
 
+# limits: e'_3/(Gamma_3^2 rho_ext c^2) at the pressure of the shocked medium, 4/3 Gamma_3^2 rho_ext c^2: 2 for a Newtonian reverse
+# shock (5/3), 4 for a relativistic one (4/3)
+E3FAC = {kd: 4/(3*(gh - 1)) for kd, gh in HGAMMA.items()}
+
+
+def thin_crossing(k):
+  """thin shell (Delta_4 = R/Gamma_4^2): Newtonian reverse shock of Eqs. Upsilon, rs_inj (power-law limits), dN3/N_ej =
+  (4 phi/3) dR/R with phi^2 = (3-k)(R/R_dec)^(3-k), so N3/N_ej = 8 phi/(3(3-k)): the crossing is at phi = 3(3-k)/8,
+  R_RS/R_dec = (phi^2/(3-k))^(1/(3-k)), Gamma_34 - 1 = phi^2/2 (k=0: phi = 9/8, beyond the Newtonian limit; k=2:
+  phi = 3/8). Returns phi, R_RS/R_dec, Gamma_34 - 1"""
+  phi = 3*(3 - k)/8
+  return phi, (phi**2/(3 - k))**(1/(3 - k)), phi**2/2
+
+
 def T_rs(kd, k):
-  """observer time of the end of the injection, in T_dec"""
-  return np.inf if kd == 'strat' else float(planar(kd, k)[4][-1])
+  """observer time of the end of the injection, in T_dec (limits: thin shells coast, T/T_dec = R/R_dec)"""
+  if NORM == 'exact' and kd != 'strat':
+    return float(planar(kd, k)[4][-1])
+  return {'thin': thin_crossing(k)[1], 'thick': FID['xi'], 'strat': np.inf}[kd]
 
 
 def gm_from(G34m1):
@@ -142,17 +180,29 @@ def _fiducial(kd, k):
     R = E/(4*np.pi*A*G4**2*C**2)
     rho = A/R**2
   g = G[kd](k)
-  if kd == 'strat':                               # Gamma_34 of NS06, T = R/[2(1+2g) Gamma_3^2 c]
-    G34, N = 1 + NS06[k], 1.
-    b = G34 - np.sqrt(G34**2 - 1)
-    r = ((1 + 2*g)*b**2)**(1/(1 + 2*g))
-    g3 = b*r**-g
-  else:
-    r, G34, g3, N = planar_at(kd, k, np.inf if kd == 'thin' else 1.)
-  R, rho, G3 = R*r, rho*r**(-k), G4*g3
+  if NORM == 'exact':
+    if kd == 'strat':                             # Gamma_34 of NS06, T = R/[2(1+2g) Gamma_3^2 c]
+      G34, N = 1 + NS06[k], 1.
+      b = G34 - np.sqrt(G34**2 - 1)
+      r = ((1 + 2*g)*b**2)**(1/(1 + 2*g))
+      g3 = b*r**-g
+    else:
+      r, G34, g3, N = planar_at(kd, k, np.inf if kd == 'thin' else 1.)
+    G3, efac = G4*g3, 4*G34/(G34 + 1)             # e'_3/(Gamma_3^2 rho_ext c^2): 2 Newtonian, 4 relativistic
+  else:                                           # radius reached (R_dec), N_3/N_ej (thick: at T_dec)
+    r, N, G3, efac = 1., 1., G4, E3FAC[kd]
+    if kd == 'thin':                                # gamma_m, gamma_c, and field all at the crossing (author 2026-12-24)
+      _, r, G34m1 = thin_crossing(k)
+      G34 = 1 + G34m1
+    elif kd == 'thick':
+      G34 = np.sqrt(np.sqrt((3 - k)*FID['xi'])/2)
+      G3 = G4/(G34 + np.sqrt(G34**2 - 1))
+      N = FID['xi']**(-(4 - k)/(2*(1 + 2*g)))
+    else:
+      G34 = 1 + NS06[k]
+  R, rho = R*r, rho*r**(-k)
   gm = gm_from(G34 - 1)
   epsB = 2*FID['sigma4']*G34/(G34 - 1)
-  efac = 4*G34/(G34 + 1)                          # e'_3/(Gamma_3^2 rho_ext c^2): 2 Newtonian, 4 relativistic
   gc = (1 + g)*3*ME/(4*efac*SIGT*epsB*G3*rho*R)
   tau = (gm/np.sqrt(2))**(1/(3 - k)) if kd == 'thin' else TAU_DEC_STRAT_THICK
   return dict(gm=gm, gc=gc, Q=gc/gm, epsB=epsB, G34m1=G34 - 1, tau=tau, R=R, G3=G3, rho=rho, efac=efac, N=N, r=r)
@@ -385,7 +435,7 @@ def lag_factor(a, b, g, geff):
 
 @lru_cache(maxsize=None)
 def _epsilon_table(kd, k):
-  """ln T_i and epsilon on a fine grid (cumulative trapezoid in T; g_sh varies continuously in the exact solution)"""
+  """ln T_i and epsilon on a fine grid (cumulative trapezoid in T)"""
   lT = np.linspace(-40., 12., 26001)
   if kd != 'strat':
     lT = np.sort(np.append(lT, np.log(T_rs(kd, k))))
@@ -636,7 +686,7 @@ def observed(kd, k, T, nu, during=None, part='all', lag=False, T_lag=None):
 
 
 def T_cross(kd, k):
-  """observer time of the end of the crossing, in T_dec (exact planar solution)"""
+  """observer time of the end of the crossing, in T_dec"""
   return T_rs(kd, k)
 
 
@@ -668,8 +718,17 @@ def los_extended(kd, k, T, nu, which, part='all', lag=False):
 def g_sh(kd, k, Te):
   """Gamma_3/Gamma_RS at the observer time Te (units of T_dec), from the speed of the reverse shock relative to the
   shocked ejecta, beta_34/3 (Sect. 3, Eq. inj_rate): g_sh = [(3+beta_34)/(3-beta_34)]^(1/2) (App. C.6), with Gamma_34
-  of the exact planar solution (stratified: NS06)"""
-  G34 = 1. + NS06[k] if kd == 'strat' else planar_at(kd, k, Te)[1]
+  of the exact planar solution or in the limits of Sect. 5.1 (thin: Newtonian; thick: relativistic, floored at 1), and
+  of NS06 for stratified ejecta"""
+  if NORM == 'exact' and kd != 'strat':
+    G34 = planar_at(kd, k, Te)[1]
+  elif kd == 'thin':
+    G34 = 1. + (3 - k)*min(Te, T_rs(kd, k))**(3 - k)/2
+  elif kd == 'thick':
+    Rr = min(Te, T_rs(kd, k))**(1/(1 + 2*G[kd](k)))
+    G34 = max(np.sqrt(np.sqrt((3 - k)*FID['xi']*Rr**(2 - k))/2), 1.)
+  else:
+    G34 = 1. + NS06[k]
   b = np.sqrt(1. - 1./G34**2)/3
   return np.sqrt((1 + b)/(1 - b))
 
@@ -704,11 +763,13 @@ def _lnu(kd, k, T):
   return _units(kd, k, T)[0]
 
 
-def observed_full(kd, k, T, nu, which='shell', n=2400, span=18., gsh=True):
+def observed_full(kd, k, T, nu, which='shell', n=2400, span=18., gsh=None):
   """observed spectrum at T, summed over the latitudes (Eq. Lnu_obs, radially thin shell, shared Gamma):
   L_nu(T) = 2 int dln R (Gamma/Ttilde^2) L'_nu' = 2 int dln T_e [T_e/T_theta] F_los(nu Ttilde, T_e)/Ttilde^2,
   with T_theta = (1+2g) T_e the angular time at the emission and Ttilde = 1 + (T - T_e)/T_theta. gsh: the
-  line-of-sight segments carry the constant factors of the lag of the reverse shock (lag_factor, App. C.6)"""
+  line-of-sight segments carry the constant factors of the lag of the reverse shock (lag_factor); None: as set by
+  use_norm(), off by default (neglected in Paper I since 2026-12-24)"""
+  gsh = DELAYS if gsh is None else gsh
   lte = np.linspace(np.log(T) - span, np.log(T), n)
   w = np.full(n, lte[1] - lte[0]); w[[0, -1]] *= .5
   out = np.zeros_like(nu)
